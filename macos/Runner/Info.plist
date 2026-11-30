@@ -28,6 +28,8 @@
 	<string>MainMenu</string>
 	<key>NSPrincipalClass</key>
 	<string>NSApplication</string>
+	<key>NSBluetoothAlwaysUsageDescription</key>
+	<string>Signing in with a passkey on your phone uses Bluetooth to find it.</string>
 	<key>NSLocationUsageDescription</key>
 	<string>Websites you allow can see your location.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>

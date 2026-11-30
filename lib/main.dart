@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:bird_ui/bird_ui.dart';
@@ -6,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart'
     show Brightness, MaterialApp, ThemeMode;
 import 'package:bird_core/bird_core.dart';
+import 'package:rubisco_browser/features/passkeys/platform_passkeys.dart';
 import 'package:rubisco_browser/features/devtools/browser_devtools.dart';
 import 'package:rubisco_browser/features/downloads/downloads_bootstrap.dart';
 import 'package:rubisco_browser/features/extensions/app_browser_bridge.dart';
@@ -139,6 +141,7 @@ class _MainAppState extends ConsumerState<MainApp> {
     ref.read(settingsProvider);
     // From the start, so that pages offer "Inspect" before the tools are opened.
     ref.read(devToolsProvider);
+    unawaited(usePlatformPasskeys());
     _windowId = ref.read(browserSessionProvider).windows.first.id;
     // Not while widgets are being built, when providers cannot change.
     WidgetsBinding.instance.addPostFrameCallback((_) => shell.keepOnlyWindow());

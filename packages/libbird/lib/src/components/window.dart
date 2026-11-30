@@ -9,6 +9,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:ladybird/ladybird.dart';
 
+import 'keyboard_mirror.dart';
 import 'keys.dart';
 import 'page_crash_screen.dart';
 import 'page_field.dart';
@@ -45,6 +46,15 @@ class LadybirdView extends StatefulWidget {
   /// where the app does not say.
   static Brightness Function(BuildContext context)? interfaceBrightnessProvider;
 
+  /// Whether every view draws its frame statistics over its page, where the
+  /// platform counts them.
+  static final ValueNotifier<bool> showFrameStatistics = ValueNotifier(false);
+
+  /// Says which keys are the browser's alone, as the one that opens a tab is: a
+  /// page never hears of these. Every other key goes to the page first, and
+  /// comes back on [LadybirdController.unhandledKeys] if the page leaves it.
+  static bool Function(KeyEvent event)? isReservedKey;
+
   const LadybirdView({
     super.key,
     required this.controller,
@@ -54,17 +64,6 @@ class LadybirdView extends StatefulWidget {
   @override
   State<LadybirdView> createState() => _LadybirdViewState();
 }
-
-// A single zero-width sentinel character kept in the IME's local editing
-// buffer at all times, so a platform soft keyboard always has "something" to
-// delete on backspace. Without it, backspace on an empty buffer is silently
-// swallowed by the platform IME (a well-known Flutter/iOS/Android limitation)
-// instead of being reported to us as a deletion delta -- which would make
-// backspace stop working entirely as soon as the local buffer was flushed.
-const TextEditingValue _kBaselineEditingValue = TextEditingValue(
-  text: '\u200B',
-  selection: TextSelection.collapsed(offset: 1),
-);
 
 class _LadybirdViewState extends State<LadybirdView>
     with
@@ -86,7 +85,14 @@ class _LadybirdViewState extends State<LadybirdView>
   // does, the engine's own frame (even a stale-sized one) is what is shown.
   final FocusNode _focusNode = FocusNode();
   TextInputConnection? _textInputConnection;
-  TextEditingValue _shadowEditingValue = _kBaselineEditingValue;
+
+  // What the keyboard holds, kept matched to the focused field.
+  KeyboardMirror? _keyboard;
+
+  // Waits for the engine's reports to settle before taking one that differs
+  // from what the keyboard holds: reports lag behind what is typed.
+  Timer? _keyboardReconciliation;
+  static const Duration _reportsSettleIn = Duration(milliseconds: 150);
   Timer? _frameDiagnosticsTimer;
   bool _frameDiagnosticsPollInFlight = false;
   final ValueNotifier<_FrameDiagnosticsSnapshot?> _frameDiagnosticsNotifier =
@@ -112,9 +118,14 @@ class _LadybirdViewState extends State<LadybirdView>
   double _lastSimX = 0;
   double _lastSimY = 0;
 
-  // bool get _showFrameDiagnostics =>
-  //     defaultTargetPlatform == TargetPlatform.android;
-  bool get _showFrameDiagnostics => false;
+  bool get _showFrameDiagnostics => LadybirdView.showFrameStatistics.value;
+
+  void _onFrameStatisticsToggled() {
+    if (!mounted) return;
+    setState(() {});
+    // Stops the polling where they are no longer wanted.
+    _startFrameDiagnosticsIfNeeded();
+  }
 
   void _onNativeResize() {
     if (!mounted) return;
@@ -124,6 +135,7 @@ class _LadybirdViewState extends State<LadybirdView>
   void _onLoadingStateChanged() {
     if (!mounted) return;
     if (widget.controller.isLoadingNotifier.value) {
+      LadybirdAutofill.instance.pageLeft(widget.controller);
       // A real navigation just started loading a new document -- close the
       // soft keyboard now rather than waiting for the engine to report the
       // old focused element as gone. SPA route changes via the History API
@@ -140,13 +152,43 @@ class _LadybirdViewState extends State<LadybirdView>
     controller.isLoadingNotifier.addListener(_onLoadingStateChanged);
     controller.mouseCursorNotifier.addListener(_onCursorChanged);
     controller.inputCaretRectNotifier.addListener(_onInputCaretRectChanged);
+    controller.inputStateNotifier.addListener(_onFieldReported);
+    controller.pointerLockNotifier.addListener(_onPointerLockChanged);
   }
 
   void _detachControllerListeners(LadybirdController controller) {
+    controller.pointerLockNotifier.removeListener(_onPointerLockChanged);
+    // A view that goes, or moves to another page, takes no mouse with it.
+    _releasePointer(controller);
+    controller.inputStateNotifier.removeListener(_onFieldReported);
     controller.inputCaretRectNotifier.removeListener(_onInputCaretRectChanged);
     controller.mouseCursorNotifier.removeListener(_onCursorChanged);
     controller.isLoadingNotifier.removeListener(_onLoadingStateChanged);
     controller.removeResizeListener(_onNativeResize);
+  }
+
+  // Only a page that is being used keeps the mouse.
+  void _onPointerLockChanged() {
+    if (!mounted) return;
+    final controller = widget.controller;
+    if (!controller.pointerLockNotifier.value) {
+      LadybirdPointerLock.instance.release(controller);
+    } else if (_focusNode.hasFocus && _appOnScreen && _tickersEnabled) {
+      unawaited(
+        LadybirdPointerLock.instance.capture(
+          controller,
+          MediaQuery.devicePixelRatioOf(context),
+        ),
+      );
+    } else {
+      controller.exitPointerLock();
+    }
+  }
+
+  void _releasePointer(LadybirdController controller) {
+    if (!controller.pointerLockNotifier.value) return;
+    LadybirdPointerLock.instance.release(controller);
+    controller.exitPointerLock();
   }
 
   void _onCursorChanged() {
@@ -196,7 +238,8 @@ class _LadybirdViewState extends State<LadybirdView>
   PageField _pageField = PageField.unknown;
 
   void _ensureTextInputConnectionAttached() {
-    final field = PageField.parse(widget.controller.focusedFieldJson());
+    final json = widget.controller.focusedFieldJson();
+    final field = PageField.parse(json);
     // A field that cannot be typed into, or that has keys of its own, gets no
     // keyboard.
     if (!field.editable || field.keyboard == FieldKeyboard.none) {
@@ -214,13 +257,93 @@ class _LadybirdViewState extends State<LadybirdView>
     // A keyboard is told what it is typing into when it is connected, so
     // another field takes another connection, which starts it afresh.
     _pageField = field;
-    _shadowEditingValue = _kBaselineEditingValue;
+    _keyboardReconciliation?.cancel();
+    _keyboard = KeyboardMirror(_reportedFieldText());
     _textInputConnection = TextInput.attach(
       this,
       _keyboardFor(field, View.of(context).viewId),
     );
-    _textInputConnection!.setEditingState(_shadowEditingValue);
+    _textInputConnection!.setEditingState(_editingValue(_keyboard!.value));
     _textInputConnection!.show();
+    _reportAutofill();
+  }
+
+  PageTextReport _reportedFieldText() {
+    final text = widget.controller.focusedFieldText();
+    return PageTextReport(
+      before: text.before,
+      after: text.after,
+      selectionOffset: text.selectionOffset,
+    );
+  }
+
+  static TextEditingValue _editingValue(KeyboardValue value) =>
+      TextEditingValue(
+        text: value.text,
+        selection: TextSelection(
+          baseOffset: value.base,
+          extentOffset: value.extent,
+        ),
+        composing: value.isComposing
+            ? TextRange(start: value.composingStart, end: value.composingEnd)
+            : TextRange.empty,
+      );
+
+  // The engine said something of the focused field.
+  void _onFieldReported() {
+    if (!mounted) return;
+    _reportAutofill();
+    final keyboard = _keyboard;
+    if (keyboard == null || _textInputConnection == null) return;
+
+    // The focus may have moved to another field without the caret moving.
+    final field = PageField.parse(widget.controller.focusedFieldJson());
+    if (field.id != null && field != _pageField) {
+      _ensureTextInputConnectionAttached();
+      return;
+    }
+
+    _keyboardReconciliation?.cancel();
+    if (keyboard.matches(_reportedFieldText())) return;
+    _keyboardReconciliation = Timer(_reportsSettleIn, _reconcileKeyboard);
+  }
+
+  // The page changed the field by itself: the keyboard is told what it holds.
+  void _reconcileKeyboard() {
+    final keyboard = _keyboard;
+    if (!mounted || keyboard == null) return;
+    final outcome = keyboard.reconcile(_reportedFieldText());
+    if (!outcome.changed) return;
+    outcome.edits.forEach(_editPage);
+    _textInputConnection?.setEditingState(_editingValue(keyboard.value));
+  }
+
+  void _editPage(PageEdit edit) {
+    final controller = widget.controller;
+    switch (edit) {
+      case CommitText(:final text, :final start, :final length):
+        if (start == 0 && length == 0) {
+          controller.commitTextFromInputMethod(text);
+        } else {
+          controller.commitTextReplacing(text, start, length);
+        }
+      case MarkText(:final text):
+        controller.setMarkedTextFromInputMethod(text);
+      case UnmarkText():
+        controller.unmarkTextFromInputMethod();
+      case MoveSelection(:final anchor, :final focus):
+        controller.setSelectionFromInputMethod(anchor, focus);
+      // As keys, since pages have their own uses for these.
+      case PressKey(:final key):
+        switch (key) {
+          case EditingKey.backspace:
+            _pressKey(LogicalKeyboardKey.backspace, 0);
+          case EditingKey.delete:
+            _pressKey(LogicalKeyboardKey.delete, 0);
+          case EditingKey.enter:
+            _pressKey(LogicalKeyboardKey.enter, 0x0D);
+        }
+    }
   }
 
   // NB: Suggestions are never turned off for what is not a password. Android's
@@ -293,108 +416,102 @@ class _LadybirdViewState extends State<LadybirdView>
     }
   }
 
+  // Tells a password manager of the form being typed into.
+  void _reportAutofill() {
+    if (!_focusNode.hasFocus || _textInputConnection == null) return;
+    final box = context.findRenderObject();
+    if (box is! RenderBox || !box.hasSize) return;
+    LadybirdAutofill.instance.show(
+      widget.controller,
+      widget.controller.focusedFieldJson(),
+      box.localToGlobal(Offset.zero) * MediaQuery.devicePixelRatioOf(context),
+    );
+  }
+
   void _detachTextInputConnection() {
+    LadybirdAutofill.instance.hide(widget.controller);
+    _keyboardReconciliation?.cancel();
+    _keyboard = null;
     if (_textInputConnection == null) return;
     _textInputConnection!.close();
     _textInputConnection = null;
-    _shadowEditingValue = _kBaselineEditingValue;
   }
 
-  void _applyTextEditingDelta(TextEditingDelta delta) {
-    final newValue = delta.apply(_shadowEditingValue);
-
-    if (delta is TextEditingDeltaNonTextUpdate) {
-      _shadowEditingValue = newValue;
-      return;
+  void _keyboardChanged(TextChange? change, TextEditingValue next) {
+    final keyboard = _keyboard;
+    if (keyboard == null) return;
+    keyboard
+        .apply(
+          change,
+          KeyboardValue(
+            text: next.text,
+            base: next.selection.baseOffset,
+            extent: next.selection.extentOffset,
+            composingStart: next.composing.isValid ? next.composing.start : -1,
+            composingEnd: next.composing.isValid ? next.composing.end : -1,
+          ),
+        )
+        .forEach(_editPage);
+    if (keyboard.lostLineStart) {
+      keyboard.restoreLineStart();
+      _textInputConnection?.setEditingState(_editingValue(keyboard.value));
     }
-
-    final isComposing =
-        newValue.composing.isValid && !newValue.composing.isCollapsed;
-    if (isComposing) {
-      // Mid-composition (e.g. Pinyin/predictive underlined text): preview
-      // the composing text without committing it to the page yet.
-      final composingText = newValue.composing.textInside(newValue.text);
-      widget.controller.setMarkedTextFromInputMethod(composingText);
-      _shadowEditingValue = newValue;
-      return;
-    }
-
-    if (delta is TextEditingDeltaInsertion && delta.textInserted == '\n') {
-      // The enter key of a keyboard for several lines types a new line. The page
-      // is given the key itself, which it may have its own use for.
-      _pressKey(LogicalKeyboardKey.enter, 0x0D);
-    } else if (delta is TextEditingDeltaInsertion) {
-      widget.controller.commitTextFromInputMethod(delta.textInserted);
-    } else if (delta is TextEditingDeltaReplacement) {
-      // commit_text_from_input_method replaces any in-progress marked text
-      // on the real focused element (see the engine-side IME contract), so
-      // this correctly finalizes a composition regardless of what our local
-      // shadow buffer's replacedRange says.
-      widget.controller.commitTextFromInputMethod(delta.replacementText);
-    } else if (delta is TextEditingDeltaDeletion) {
-      final deletedLength = delta.deletedRange.end - delta.deletedRange.start;
-      _sendBackspaces(deletedLength);
-    }
-
-    // Reset the local buffer back to a single sentinel character so the next
-    // backspace always has something to delete locally (see
-    // _kBaselineEditingValue) instead of being silently swallowed.
-    _shadowEditingValue = _kBaselineEditingValue;
-    _textInputConnection?.setEditingState(_shadowEditingValue);
-  }
-
-  void _sendBackspaces(int count) {
-    if (count <= 0) return;
-    final keycode = getLadybirdKeyCode(LogicalKeyboardKey.backspace);
-    final modifiers = getModifiersForEvent(
-      HardwareKeyboard.instance.logicalKeysPressed,
-    );
-    for (var i = 0; i < count; i++) {
-      widget.controller.dispatchKeyEvent(
-        type: 0,
-        keycode: keycode,
-        modifiers: modifiers,
-        codePoint: 0,
-        repeat: false,
-      );
-      widget.controller.dispatchKeyEvent(
-        type: 1,
-        keycode: keycode,
-        modifiers: modifiers,
-        codePoint: 0,
-        repeat: false,
-      );
+    // Typing puts off taking up anything the page changed meanwhile.
+    if (_keyboardReconciliation?.isActive ?? false) {
+      _keyboardReconciliation!.cancel();
+      _keyboardReconciliation = Timer(_reportsSettleIn, _reconcileKeyboard);
     }
   }
 
   @override
-  TextEditingValue? get currentTextEditingValue => _shadowEditingValue;
+  TextEditingValue? get currentTextEditingValue {
+    final keyboard = _keyboard;
+    return keyboard == null ? null : _editingValue(keyboard.value);
+  }
 
   @override
   AutofillScope? get currentAutofillScope => null;
 
   @override
   void updateEditingValue(TextEditingValue value) {
-    // Only reached when the platform doesn't support the delta model.
-    // Treat the whole value as replacing our local buffer in one shot.
-    updateEditingValueWithDeltas([
-      TextEditingDeltaReplacement(
-        oldText: _shadowEditingValue.text,
-        replacementText: value.text,
-        replacedRange: TextRange(
-          start: 0,
-          end: _shadowEditingValue.text.length,
-        ),
-        selection: value.selection,
-        composing: value.composing,
-      ),
-    ]);
+    // Only reached where the platform does not say what changed.
+    final keyboard = _keyboard;
+    if (keyboard == null) return;
+    _keyboardChanged(
+      TextChange.between(keyboard.value.text, value.text),
+      value,
+    );
   }
 
   @override
   void updateEditingValueWithDeltas(List<TextEditingDelta> textEditingDeltas) {
     for (final delta in textEditingDeltas) {
-      _applyTextEditingDelta(delta);
+      final keyboard = _keyboard;
+      if (keyboard == null) return;
+      // A change to what the keyboard held before it was given something else.
+      if (delta.oldText != keyboard.value.text) {
+        _textInputConnection?.setEditingState(_editingValue(keyboard.value));
+        return;
+      }
+      final change = switch (delta) {
+        TextEditingDeltaInsertion() => TextChange(
+          delta.insertionOffset,
+          delta.insertionOffset,
+          delta.textInserted,
+        ),
+        TextEditingDeltaDeletion() => TextChange(
+          delta.deletedRange.start,
+          delta.deletedRange.end,
+          '',
+        ),
+        TextEditingDeltaReplacement() => TextChange(
+          delta.replacedRange.start,
+          delta.replacedRange.end,
+          delta.replacementText,
+        ),
+        _ => null,
+      };
+      _keyboardChanged(change, delta.apply(_editingValue(keyboard.value)));
     }
   }
 
@@ -428,7 +545,8 @@ class _LadybirdViewState extends State<LadybirdView>
   @override
   void connectionClosed() {
     _textInputConnection = null;
-    _shadowEditingValue = _kBaselineEditingValue;
+    _keyboardReconciliation?.cancel();
+    _keyboard = null;
   }
 
   @override
@@ -439,6 +557,7 @@ class _LadybirdViewState extends State<LadybirdView>
     _attachControllerListeners(widget.controller);
     _resolvePreviousFrame(widget.controller);
     _focusNode.addListener(_onFocusChanged);
+    LadybirdView.showFrameStatistics.addListener(_onFrameStatisticsToggled);
     // This view is mounted because its tab is the one being shown, so it holds
     // focus until the node says otherwise.
     widget.controller.setViewFocused(true, owner: this);
@@ -460,8 +579,10 @@ class _LadybirdViewState extends State<LadybirdView>
       state == AppLifecycleState.resumed ||
       state == AppLifecycleState.inactive;
 
-  void _reportShown() =>
-      widget.controller.setShownBy(this, _appOnScreen && _tickersEnabled);
+  void _reportShown() {
+    widget.controller.setShownBy(this, _appOnScreen && _tickersEnabled);
+    if (!_appOnScreen || !_tickersEnabled) _releasePointer(widget.controller);
+  }
 
   @override
   void didChangeDependencies() {
@@ -478,6 +599,7 @@ class _LadybirdViewState extends State<LadybirdView>
 
   void _onFocusChanged() {
     widget.controller.setViewFocused(_focusNode.hasFocus, owner: this);
+    if (!_focusNode.hasFocus) _releasePointer(widget.controller);
   }
 
   @override
@@ -488,6 +610,7 @@ class _LadybirdViewState extends State<LadybirdView>
       oldWidget.controller.setShownBy(this, false);
       _reportShown();
       _detachControllerListeners(oldWidget.controller);
+      LadybirdAutofill.instance.hide(oldWidget.controller);
       _detachTextInputConnection();
 
       _textureId = null;
@@ -671,23 +794,23 @@ class _LadybirdViewState extends State<LadybirdView>
     _previousFrame = LadybirdView.lastFrameProvider?.call(controller.viewId);
   }
 
-  void _onPointerEvent(PointerEvent event, int type) {
-    int button = 1;
-    if (event.buttons & kPrimaryMouseButton != 0) {
-      button = 1;
-    } else if (event.buttons & kSecondaryMouseButton != 0) {
-      button = 2;
-    }
+  // The mouse button that last went down for each pointer: a release no longer
+  // says which one it was.
+  final Map<int, int> _pressedMouseButtons = {};
 
-    if (type == 0 || type == 1) {
-      if (event is PointerDownEvent) {
-        if (event.buttons == kPrimaryMouseButton) {
-          button = 1;
-        } else if (event.buttons == kSecondaryMouseButton) {
-          button = 2;
-        }
-      }
+  // The engine numbers the buttons as Flutter does: primary 1, secondary 2,
+  // middle 4, back 8, forward 16.
+  static int _buttonOf(int buttons) => buttons == 0 ? 0 : buttons & -buttons;
+
+  void _onPointerEvent(PointerEvent event, int type) {
+    int button = _buttonOf(event.buttons);
+    if (event is PointerDownEvent) {
+      _pressedMouseButtons[event.pointer] = button;
+    } else if (event is PointerUpEvent) {
+      button =
+          _pressedMouseButtons.remove(event.pointer) ?? kPrimaryMouseButton;
     }
+    if (button == 0) button = kPrimaryMouseButton;
 
     final density = MediaQuery.devicePixelRatioOf(context);
     widget.controller.dispatchMouseEvent(
@@ -1163,9 +1286,40 @@ class _LadybirdViewState extends State<LadybirdView>
     LogicalKeyboardKey.audioVolumeMute,
   };
 
+  // The reserved keys that are down, whose release the page is not to hear of
+  // either.
+  final Set<PhysicalKeyboardKey> _reservedKeysDown = {};
+
+  // Quitting, hiding, minimizing, full screen and going between windows are the
+  // Mac's: left alone, they reach the app's menu.
+  static bool _isMacMenuShortcut(KeyEvent event) {
+    if (defaultTargetPlatform != TargetPlatform.macOS ||
+        !HardwareKeyboard.instance.isMetaPressed) {
+      return false;
+    }
+    final key = event.logicalKey;
+    return key == LogicalKeyboardKey.keyQ ||
+        key == LogicalKeyboardKey.keyH ||
+        key == LogicalKeyboardKey.keyM ||
+        key == LogicalKeyboardKey.backquote ||
+        (key == LogicalKeyboardKey.keyF &&
+            HardwareKeyboard.instance.isControlPressed);
+  }
+
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (_systemMediaKeys.contains(event.logicalKey)) {
+    if (_systemMediaKeys.contains(event.logicalKey) ||
+        _isMacMenuShortcut(event)) {
       return KeyEventResult.ignored;
+    }
+
+    if (event is KeyDownEvent &&
+        (LadybirdView.isReservedKey?.call(event) ?? false)) {
+      _reservedKeysDown.add(event.physicalKey);
+      return KeyEventResult.handled;
+    }
+    if (_reservedKeysDown.contains(event.physicalKey)) {
+      if (event is KeyUpEvent) _reservedKeysDown.remove(event.physicalKey);
+      return KeyEventResult.handled;
     }
 
     if (_handleClipboardShortcut(event)) {
@@ -1176,7 +1330,11 @@ class _LadybirdViewState extends State<LadybirdView>
     if (event is KeyRepeatEvent) type = 0;
 
     final keycode = getLadybirdKeyCode(event.logicalKey);
-    final codePoint = event.character?.codeUnitAt(0) ?? 0;
+    // A code point, not a UTF-16 unit: half of a surrogate pair is no character.
+    final character = event.character;
+    final codePoint = character == null || character.isEmpty
+        ? 0
+        : character.runes.first;
 
     widget.controller.dispatchKeyEvent(
       type: type,
@@ -1197,6 +1355,7 @@ class _LadybirdViewState extends State<LadybirdView>
     _detachTextInputConnection();
     _momentumTicker?.dispose();
     _focusNode.dispose();
+    LadybirdView.showFrameStatistics.removeListener(_onFrameStatisticsToggled);
     _stopFrameDiagnostics();
     _frameDiagnosticsNotifier.dispose();
     _previousFrame?.dispose();

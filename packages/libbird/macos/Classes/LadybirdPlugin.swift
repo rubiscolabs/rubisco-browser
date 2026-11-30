@@ -82,10 +82,13 @@ public class LadybirdPlugin: NSObject, FlutterPlugin {
   private var pumpInProgress = false
   private var pumpRequested = false
 
+  private var pointerCapture: PointerCapture?
+
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "ladybird", binaryMessenger: registrar.messenger)
     let instance = LadybirdPlugin()
     instance.textureRegistry = registrar.textures
+    instance.pointerCapture = PointerCapture(messenger: registrar.messenger)
     registrar.addMethodCallDelegate(instance, channel: channel)
 
     instance.startLadybirdLoop()
@@ -427,5 +430,69 @@ public class LadybirdPlugin: NSObject, FlutterPlugin {
     default:
       result(FlutterMethodNotImplemented)
     }
+  }
+}
+
+/// Takes the mouse for a page that has locked the pointer: the system's pointer
+/// stays where it is, hidden, and how the mouse moves is told to Dart.
+final class PointerCapture {
+  private let channel: FlutterMethodChannel
+  private var monitor: Any?
+  private var observers: [NSObjectProtocol] = []
+
+  init(messenger: FlutterBinaryMessenger) {
+    channel = FlutterMethodChannel(name: "ladybird/pointer_lock", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      switch call.method {
+      case "lock":
+        result(self?.lock() ?? false)
+      case "unlock":
+        self?.unlock()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  deinit {
+    unlock()
+  }
+
+  private func lock() -> Bool {
+    if monitor != nil { return true }
+    guard NSApp.isActive else { return false }
+    CGAssociateMouseAndMouseCursorPosition(0)
+    NSCursor.hide()
+    monitor = NSEvent.addLocalMonitorForEvents(
+      matching: [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+    ) { [weak self] event in
+      if event.deltaX != 0 || event.deltaY != 0 {
+        self?.channel.invokeMethod(
+          "motion", arguments: [Double(event.deltaX), Double(event.deltaY)])
+      }
+      return event
+    }
+    // The mouse is given back whenever the user goes elsewhere.
+    for name in [NSApplication.didResignActiveNotification, NSWindow.didResignKeyNotification] {
+      observers.append(
+        NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) {
+          [weak self] _ in
+          guard let self, self.monitor != nil else { return }
+          self.unlock()
+          self.channel.invokeMethod("released", arguments: nil)
+        })
+    }
+    return true
+  }
+
+  private func unlock() {
+    guard let installed = monitor else { return }
+    NSEvent.removeMonitor(installed)
+    monitor = nil
+    observers.forEach(NotificationCenter.default.removeObserver)
+    observers = []
+    CGAssociateMouseAndMouseCursorPosition(1)
+    NSCursor.unhide()
   }
 }

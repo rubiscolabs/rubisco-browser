@@ -1,0 +1,5 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- For a browser: to ask for passkeys on behalf of the website it shows.
+         Password managers decide for themselves which browsers they believe. -->
+    <uses-permission android:name="android.permission.CREDENTIAL_MANAGER_SET_ORIGIN" />
+</manifest>

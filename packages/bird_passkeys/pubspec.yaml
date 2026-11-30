@@ -1,0 +1,19 @@
+name: bird_passkeys
+description: "Passkeys for a browser, through the platform's own credential service."
+publish_to: 'none'
+version: 0.1.0
+
+environment:
+  sdk: ^3.11.0
+  flutter: '>=3.3.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: dev.rubiscolabs.passkeys
+        pluginClass: BirdPasskeysPlugin

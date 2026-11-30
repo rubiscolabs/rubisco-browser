@@ -70,6 +70,13 @@ packages:
       relative: true
     source: path
     version: "0.0.1"
+  bird_passkeys:
+    dependency: "direct main"
+    description:
+      path: "packages/bird_passkeys"
+      relative: true
+    source: path
+    version: "0.1.0"
   bird_session:
     dependency: "direct main"
     description:

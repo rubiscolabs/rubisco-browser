@@ -1,5 +1,6 @@
 #include "engine.h"
 #include "LibWebView/Application.h"
+#include <map>
 #include <cstdio>
 #include <cstdlib>
 #include <cerrno>
@@ -79,6 +80,8 @@
 #include <LibWebView/FaviconStore.h>
 #include <LibWebView/FileDownloader.h>
 #include <LibWebView/HistoryDebug.h>
+#include <LibWebView/AuthenticatorManager.h>
+#include <LibWebView/PasskeyPrompts.h>
 #include <LibWebView/HistoryStore.h>
 #include <LibWebView/Options.h>
 #include <LibWebView/PictureInPictureManager.h>
@@ -677,6 +680,391 @@ static void withdraw_permission_prompt(int view_id,
 // FlutterViewImpl
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Passkeys
+// ---------------------------------------------------------------------------
+
+namespace {
+
+PasskeyPromptCallback g_passkey_prompt_callback = nullptr;
+PasskeyRequestCallback g_passkey_request_callback = nullptr;
+uint64_t g_next_passkey_id = 1;
+
+// The questions that are open, by the id the app answers them with.
+struct OpenPasskeyPrompt {
+  int view_id;
+  Function<void(JsonObject const &)> answer;
+};
+std::map<uint64_t, OpenPasskeyPrompt> g_passkey_prompts;
+std::map<uint64_t, Function<void(Optional<JsonObject> const &, StringView)>>
+    g_passkey_requests;
+
+void show_passkey_prompt(int view_id, JsonObject const &prompt,
+                         Function<void(JsonObject const &)> answer = {}) {
+  if (!g_passkey_prompt_callback)
+    return;
+  auto id = g_next_passkey_id++;
+  if (answer)
+    g_passkey_prompts[id] = {view_id, move(answer)};
+  g_passkey_prompt_callback(
+      id, view_id, strdup(prompt.serialized().to_byte_string().characters()));
+}
+
+// A question that is taken back is left without an answer.
+void dismiss_passkey_prompts(int view_id) {
+  for (auto it = g_passkey_prompts.begin(); it != g_passkey_prompts.end();) {
+    if (it->second.view_id == view_id)
+      it = g_passkey_prompts.erase(it);
+    else
+      ++it;
+  }
+}
+
+String base64url(ReadonlyBytes bytes) {
+  return MUST(encode_base64url(bytes, AK::OmitPadding::Yes));
+}
+
+Optional<ByteBuffer> bytes_of(JsonObject const &object, StringView key) {
+  auto text = object.get_string(key);
+  if (!text.has_value())
+    return {};
+  auto decoded = decode_base64url(text->bytes_as_string_view());
+  if (decoded.is_error())
+    return {};
+  return decoded.release_value();
+}
+
+StringView name_of(Web::WebAuthentication::UserVerificationRequirement value) {
+  using Requirement = Web::WebAuthentication::UserVerificationRequirement;
+  if (value == Requirement::Required)
+    return "required"sv;
+  return value == Requirement::Discouraged ? "discouraged"sv : "preferred"sv;
+}
+
+JsonArray credential_descriptors(Vector<ByteBuffer> const &ids) {
+  JsonArray descriptors;
+  for (auto const &id : ids) {
+    JsonObject descriptor;
+    descriptor.set("type"sv, "public-key"sv);
+    descriptor.set("id"sv, base64url(id));
+    descriptors.must_append(move(descriptor));
+  }
+  return descriptors;
+}
+
+// PublicKeyCredentialCreationOptionsJSON.
+JsonObject
+creation_options(Web::WebAuthentication::MakeCredentialRequest const &request) {
+  using Attachment = Web::WebAuthentication::AuthenticatorAttachment;
+  using ResidentKey = Web::WebAuthentication::ResidentKeyRequirement;
+
+  JsonObject relying_party;
+  relying_party.set("id"sv, request.rp_id);
+  relying_party.set("name"sv, request.rp_name.to_utf8());
+  JsonObject user;
+  user.set("id"sv, base64url(request.user_id));
+  user.set("name"sv, request.user_name.to_utf8());
+  user.set("displayName"sv, request.user_display_name.to_utf8());
+  JsonArray parameters;
+  for (auto algorithm : request.public_key_algorithms) {
+    JsonObject parameter;
+    parameter.set("type"sv, "public-key"sv);
+    parameter.set("alg"sv, algorithm);
+    parameters.must_append(move(parameter));
+  }
+  JsonObject selection;
+  if (request.authenticator_attachment.has_value())
+    selection.set("authenticatorAttachment"sv,
+                  *request.authenticator_attachment == Attachment::Platform
+                      ? "platform"sv
+                      : "cross-platform"sv);
+  selection.set("residentKey"sv,
+                request.resident_key == ResidentKey::Required ? "required"sv
+                : request.resident_key == ResidentKey::Preferred
+                    ? "preferred"sv
+                    : "discouraged"sv);
+  selection.set("requireResidentKey"sv,
+                request.resident_key == ResidentKey::Required);
+  selection.set("userVerification"sv, name_of(request.user_verification));
+
+  JsonObject options;
+  options.set("rp"sv, move(relying_party));
+  options.set("user"sv, move(user));
+  options.set("challenge"sv, base64url(request.challenge));
+  options.set("pubKeyCredParams"sv, move(parameters));
+  options.set("excludeCredentials"sv,
+              credential_descriptors(request.exclude_credential_ids));
+  options.set("authenticatorSelection"sv, move(selection));
+  options.set("attestation"sv, "none"sv);
+  if (request.timeout.has_value())
+    options.set("timeout"sv, *request.timeout);
+  return options;
+}
+
+// PublicKeyCredentialRequestOptionsJSON.
+JsonObject
+assertion_options(Web::WebAuthentication::GetAssertionRequest const &request) {
+  JsonObject options;
+  options.set("challenge"sv, base64url(request.challenge));
+  options.set("rpId"sv, request.rp_id);
+  options.set("allowCredentials"sv,
+              credential_descriptors(request.allow_credential_ids));
+  options.set("userVerification"sv, name_of(request.user_verification));
+  if (request.timeout.has_value())
+    options.set("timeout"sv, *request.timeout);
+  return options;
+}
+
+// The authenticator data inside an attestation object, which is CBOR: the byte
+// string that follows the key "authData".
+Optional<ByteBuffer> authenticator_data_of(ReadonlyBytes attestation) {
+  static constexpr u8 key[] = {0x68, 'a', 'u', 't', 'h', 'D', 'a', 't', 'a'};
+  for (size_t at = 0; at + sizeof(key) < attestation.size(); ++at) {
+    if (memcmp(attestation.data() + at, key, sizeof(key)) != 0)
+      continue;
+    size_t offset = at + sizeof(key);
+    u8 const head = attestation[offset++];
+    if ((head >> 5) != 2)
+      continue;
+    size_t length = head & 0x1f;
+    if (length >= 24) {
+      if (length > 26)
+        return {};
+      size_t const length_bytes = 1u << (length - 24);
+      if (offset + length_bytes > attestation.size())
+        return {};
+      length = 0;
+      for (size_t i = 0; i < length_bytes; ++i)
+        length = (length << 8) | attestation[offset++];
+    }
+    if (length > attestation.size() - offset)
+      return {};
+    auto copy = ByteBuffer::copy(attestation.slice(offset, length));
+    if (copy.is_error())
+      return {};
+    return copy.release_value();
+  }
+  return {};
+}
+
+Web::WebAuthentication::AuthenticatorAttachment
+attachment_of(JsonObject const &credential) {
+  return credential.get_string("authenticatorAttachment"sv).value_or({}) ==
+                 "cross-platform"sv
+             ? Web::WebAuthentication::AuthenticatorAttachment::CrossPlatform
+             : Web::WebAuthentication::AuthenticatorAttachment::Platform;
+}
+
+Web::WebAuthentication::AuthenticatorError
+passkey_error(StringView name) {
+  using Error = Web::WebAuthentication::AuthenticatorError;
+  if (name == "InvalidStateError"sv)
+    return Error::InvalidState;
+  if (name == "SecurityError"sv)
+    return Error::Security;
+  if (name == "NotSupportedError"sv)
+    return Error::NotSupported;
+  if (name == "ConstraintError"sv)
+    return Error::Constraint;
+  return Error::NotAllowed;
+}
+
+Web::WebAuthentication::MakeCredentialResult
+new_credential_from(JsonObject const &credential, ByteBuffer client_data,
+                    bool is_resident_key) {
+  auto const response = credential.get_object("response"sv);
+  auto id = bytes_of(credential, "rawId"sv);
+  if (!response.has_value() || !id.has_value())
+    return Web::WebAuthentication::AuthenticatorError::NotAllowed;
+  auto attestation = bytes_of(*response, "attestationObject"sv);
+  if (!attestation.has_value())
+    return Web::WebAuthentication::AuthenticatorError::NotAllowed;
+  auto data = bytes_of(*response, "authenticatorData"sv);
+  if (!data.has_value())
+    data = authenticator_data_of(*attestation);
+  if (!data.has_value())
+    return Web::WebAuthentication::AuthenticatorError::NotAllowed;
+
+  Web::WebAuthentication::MakeCredentialResponse made;
+  // The hash of this is what the platform signed.
+  made.client_data_json = move(client_data);
+  made.credential_id = id.release_value();
+  made.attestation_object = attestation.release_value();
+  made.authenticator_data = data.release_value();
+  made.public_key = bytes_of(*response, "publicKey"sv);
+  made.public_key_algorithm =
+      response->get_i32("publicKeyAlgorithm"sv).value_or(-7);
+  if (auto transports = response->get_array("transports"sv);
+      transports.has_value()) {
+    transports->for_each([&](JsonValue const &transport) {
+      if (transport.is_string())
+        made.transports.append(transport.as_string());
+    });
+  }
+  made.authenticator_attachment = attachment_of(credential);
+  made.is_resident_key = is_resident_key;
+  return made;
+}
+
+Web::WebAuthentication::GetAssertionResult
+assertion_from(JsonObject const &credential, ByteBuffer client_data) {
+  auto const response = credential.get_object("response"sv);
+  auto id = bytes_of(credential, "rawId"sv);
+  if (!response.has_value() || !id.has_value())
+    return Web::WebAuthentication::AuthenticatorError::NotAllowed;
+  auto data = bytes_of(*response, "authenticatorData"sv);
+  auto signature = bytes_of(*response, "signature"sv);
+  if (!data.has_value() || !signature.has_value())
+    return Web::WebAuthentication::AuthenticatorError::NotAllowed;
+
+  Web::WebAuthentication::GetAssertionResponse assertion;
+  assertion.client_data_json = move(client_data);
+  assertion.credential_id = id.release_value();
+  assertion.authenticator_data = data.release_value();
+  assertion.signature = signature.release_value();
+  assertion.user_handle = bytes_of(*response, "userHandle"sv);
+  assertion.authenticator_attachment = attachment_of(credential);
+  return assertion;
+}
+
+void send_passkey_request(StringView type, URL::Origin const &origin,
+                          ByteBuffer const &client_data, JsonObject options,
+                          Function<void(Optional<JsonObject> const &,
+                                        StringView)>
+                              answer) {
+  if (!g_passkey_request_callback) {
+    answer({}, "NotAllowedError"sv);
+    return;
+  }
+  JsonObject request;
+  request.set("origin"sv, origin.serialize());
+  request.set("clientDataJson"sv, base64url(client_data));
+  request.set("request"sv, move(options));
+  auto id = g_next_passkey_id++;
+  g_passkey_requests[id] = move(answer);
+  g_passkey_request_callback(
+      id, strdup(ByteString(type).characters()),
+      strdup(request.serialized().to_byte_string().characters()));
+}
+
+void use_platform_passkeys() {
+  WebView::AuthenticatorManager::SystemAuthenticator system;
+  system.make_credential =
+      [](WebView::AuthenticatorManager::Caller const &caller,
+         Web::WebAuthentication::MakeCredentialRequest const &request,
+         ByteBuffer client_data,
+         Function<void(Web::WebAuthentication::MakeCredentialResult)> done) {
+        bool const is_resident_key =
+            request.resident_key !=
+            Web::WebAuthentication::ResidentKeyRequirement::Discouraged;
+        send_passkey_request(
+            "create"sv, caller.origin, client_data, creation_options(request),
+            [client_data, is_resident_key, done = move(done)](
+                Optional<JsonObject> const &credential, StringView error) {
+              if (!credential.has_value())
+                done(passkey_error(error));
+              else
+                done(new_credential_from(
+                    *credential, MUST(ByteBuffer::copy(client_data)),
+                    is_resident_key));
+            });
+      };
+  system.get_assertion =
+      [](WebView::AuthenticatorManager::Caller const &caller,
+         Web::WebAuthentication::GetAssertionRequest const &request,
+         ByteBuffer client_data,
+         Function<void(Web::WebAuthentication::GetAssertionResult)> done) {
+        send_passkey_request(
+            "get"sv, caller.origin, client_data, assertion_options(request),
+            [client_data, done = move(done)](
+                Optional<JsonObject> const &credential, StringView error) {
+              if (!credential.has_value())
+                done(passkey_error(error));
+              else
+                done(assertion_from(*credential,
+                                    MUST(ByteBuffer::copy(client_data))));
+            });
+      };
+  WebView::AuthenticatorManager::the().set_system_authenticator(move(system));
+}
+
+StringView name_of(WebView::PasskeyChoiceKind kind) {
+  switch (kind) {
+  case WebView::PasskeyChoiceKind::Account:
+    return "account"sv;
+  case WebView::PasskeyChoiceKind::AccountOrSecurityKey:
+    return "accountOrSecurityKey"sv;
+  case WebView::PasskeyChoiceKind::AccountForFormControl:
+    return "accountForFormControl"sv;
+  case WebView::PasskeyChoiceKind::Authenticator:
+    return "authenticator"sv;
+  case WebView::PasskeyChoiceKind::OtherWaysToSignIn:
+    return "otherWaysToSignIn"sv;
+  case WebView::PasskeyChoiceKind::OtherWaysToCreate:
+    return "otherWaysToCreate"sv;
+  case WebView::PasskeyChoiceKind::PasskeysNotRead:
+    return "passkeysNotRead"sv;
+  }
+  return "account"sv;
+}
+
+StringView name_of(WebView::PhonePromptState state) {
+  switch (state) {
+  case WebView::PhonePromptState::ShowsQRCode:
+    return "showsQRCode"sv;
+  case WebView::PhonePromptState::BluetoothIsOff:
+    return "bluetoothIsOff"sv;
+  case WebView::PhonePromptState::BluetoothIsNotAllowed:
+    return "bluetoothIsNotAllowed"sv;
+  case WebView::PhonePromptState::NoBluetooth:
+    return "noBluetooth"sv;
+  case WebView::PhonePromptState::Connecting:
+    return "connecting"sv;
+  case WebView::PhonePromptState::WaitingForUser:
+    return "waitingForUser"sv;
+  }
+  return "showsQRCode"sv;
+}
+
+StringView name_of(WebView::PinPromptReason reason) {
+  switch (reason) {
+  case WebView::PinPromptReason::SecurityKeyRequired:
+    return "securityKeyRequired"sv;
+  case WebView::PinPromptReason::SecurityKeyWrong:
+    return "securityKeyWrong"sv;
+  case WebView::PinPromptReason::NewBrowserPin:
+    return "newBrowserPin"sv;
+  case WebView::PinPromptReason::BrowserPinRequired:
+    return "browserPinRequired"sv;
+  case WebView::PinPromptReason::BrowserPinWrong:
+    return "browserPinWrong"sv;
+  }
+  return "securityKeyRequired"sv;
+}
+
+StringView name_of(WebView::PasskeyMessage message) {
+  switch (message) {
+  case WebView::PasskeyMessage::SecurityKeyHasNoPasskey:
+    return "securityKeyHasNoPasskey"sv;
+  case WebView::PasskeyMessage::SecurityKeyAlreadyHasPasskey:
+    return "securityKeyAlreadyHasPasskey"sv;
+  case WebView::PasskeyMessage::SecurityKeyPinBlocked:
+    return "securityKeyPinBlocked"sv;
+  case WebView::PasskeyMessage::SecurityKeyNotSupported:
+    return "securityKeyNotSupported"sv;
+  case WebView::PasskeyMessage::PhoneHasNoPasskey:
+    return "phoneHasNoPasskey"sv;
+  case WebView::PasskeyMessage::PhoneAlreadyHasPasskey:
+    return "phoneAlreadyHasPasskey"sv;
+  case WebView::PasskeyMessage::PhoneNotSupported:
+    return "phoneNotSupported"sv;
+  }
+  return "securityKeyNotSupported"sv;
+}
+
+} // namespace
+
+
 class FlutterViewImpl final : public WebView::ViewImplementation {
   AK_ALLOC_WITH_KMALLOC;
 
@@ -746,6 +1134,16 @@ public:
   InputCaretRectChangeCallback m_input_caret_rect_change_callback = nullptr;
   FullscreenChangeCallback m_fullscreen_change_callback = nullptr;
   CrashStateCallback m_crash_state_callback = nullptr;
+  UnhandledKeyCallback m_unhandled_key_callback = nullptr;
+  PointerLockCallback m_pointer_lock_callback = nullptr;
+  // Where the pointer last was, and while it is locked where it was taken and
+  // where the mouse has since wandered to: events keep happening where it was
+  // taken, and how the mouse wanders is what the page reads as movement.
+  Web::DevicePixelPoint m_last_pointer_position{};
+  bool m_pointer_locked = false;
+  Web::DevicePixelPoint m_locked_position{};
+  double m_locked_wander_x = 0;
+  double m_locked_wander_y = 0;
   TouchResultCallback m_touch_result_callback = nullptr;
   NavigationHistoryChangeCallback m_navigation_history_change_callback =
       nullptr;
@@ -1740,6 +2138,37 @@ public:
     // longer does.
     on_crash_overlay_state_change = [this](bool) { report_crash_state(); };
 
+    on_pointer_lock_change = [this](bool locked) {
+      m_pointer_locked = locked;
+      if (locked) {
+        m_locked_position = m_last_pointer_position;
+        m_locked_wander_x = m_locked_position.x().value();
+        m_locked_wander_y = m_locked_position.y().value();
+      }
+      PointerLockCallback callback = nullptr;
+      {
+        std::lock_guard lock(m_info_mutex);
+        callback = m_pointer_lock_callback;
+      }
+      if (callback)
+        callback(m_view_id, locked);
+    };
+
+    set_up_passkey_prompts();
+
+    // The keys the page had no use for come back, for the browser's shortcuts.
+    on_finish_handling_key_event = [this](Web::KeyEvent const &event) {
+      UnhandledKeyCallback callback = nullptr;
+      {
+        std::lock_guard lock(m_info_mutex);
+        callback = m_unhandled_key_callback;
+      }
+      if (callback)
+        callback(m_view_id, static_cast<int>(event.type),
+                 static_cast<int>(event.key),
+                 static_cast<int>(event.modifiers), event.repeat);
+    };
+
     // The engine funnels every load start/finish into this one signal, so it is
     // the only loading state FlutterBird has to follow.
     on_loading_state_change = [this](bool is_loading) {
@@ -1955,6 +2384,8 @@ public:
       m_input_caret_rect_change_callback = nullptr;
       m_fullscreen_change_callback = nullptr;
       m_crash_state_callback = nullptr;
+      m_unhandled_key_callback = nullptr;
+      m_pointer_lock_callback = nullptr;
       m_navigation_history_change_callback = nullptr;
     }
     set_context_menu_request_callback(nullptr);
@@ -2083,6 +2514,13 @@ public:
 
     Web::DevicePixelPoint position = {x, y};
     Web::DevicePixelPoint screen_position = {x, y};
+    if (m_pointer_locked) {
+      position = m_locked_position;
+      screen_position = {static_cast<int>(m_locked_wander_x),
+                         static_cast<int>(m_locked_wander_y)};
+    } else {
+      m_last_pointer_position = position;
+    }
 
     if (handle_node_picker_mouse_event(*type, position, button, modifiers))
       return;
@@ -2216,7 +2654,90 @@ public:
                           code_point != 0});
   }
 
-  virtual ~FlutterViewImpl() = default;
+  virtual ~FlutterViewImpl() { dismiss_passkey_prompts(m_view_id); }
+
+  // What a passkey ceremony in this view asks of the user is the app's to ask.
+  void set_up_passkey_prompts() {
+    on_request_passkey_choice = [this](WebView::PasskeyChoiceKind kind,
+                                       String const &rp_id,
+                                       Vector<Utf16String> const &options,
+                                       WebView::PasskeyChoiceCallback chosen) {
+      if (!g_passkey_prompt_callback) {
+        chosen({});
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "choice"sv);
+      prompt.set("choice"sv, name_of(kind));
+      prompt.set("rpId"sv, rp_id);
+      JsonArray names;
+      for (auto const &option : options)
+        names.must_append(option.to_utf8());
+      prompt.set("options"sv, move(names));
+      show_passkey_prompt(
+          m_view_id, prompt,
+          [chosen = move(chosen)](JsonObject const &answer) {
+            chosen(answer.get_u32("choice"sv));
+          });
+    };
+    on_request_security_key_prompt =
+        [this](WebView::SecurityKeyPromptKind kind, String const &rp_id,
+               ReadonlyBytes qr_code, Function<void()> on_cancel) {
+          JsonObject prompt;
+          prompt.set("kind"sv, "securityKey"sv);
+          prompt.set("creating"sv,
+                     kind == WebView::SecurityKeyPromptKind::CreatePasskey);
+          prompt.set("rpId"sv, rp_id);
+          // One byte for each module of the code's square.
+          if (!qr_code.is_empty())
+            prompt.set("qrCode"sv, base64url(qr_code));
+          show_passkey_prompt(
+              m_view_id, prompt,
+              [on_cancel = move(on_cancel)](JsonObject const &) {
+                on_cancel();
+              });
+        };
+    on_update_phone_prompt = [this](WebView::PhonePromptState state) {
+      JsonObject prompt;
+      prompt.set("kind"sv, "phone"sv);
+      prompt.set("state"sv, name_of(state));
+      show_passkey_prompt(m_view_id, prompt);
+    };
+    on_dismiss_passkey_prompt = [this] {
+      dismiss_passkey_prompts(m_view_id);
+      JsonObject prompt;
+      prompt.set("kind"sv, "dismiss"sv);
+      show_passkey_prompt(m_view_id, prompt);
+    };
+    on_request_pin = [this](WebView::PinPromptReason reason,
+                            String const &rp_id,
+                            Function<void(Optional<String>)> on_pin) {
+      if (!g_passkey_prompt_callback) {
+        on_pin({});
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "pin"sv);
+      prompt.set("reason"sv, name_of(reason));
+      prompt.set("rpId"sv, rp_id);
+      show_passkey_prompt(m_view_id, prompt,
+                          [on_pin = move(on_pin)](JsonObject const &answer) {
+                            Optional<String> pin;
+                            if (auto text = answer.get_string("pin"sv);
+                                text.has_value())
+                              pin = String(*text);
+                            on_pin(move(pin));
+                          });
+    };
+    on_show_passkey_message = [this](WebView::PasskeyMessage message,
+                                     String const &rp_id) {
+      JsonObject prompt;
+      prompt.set("kind"sv, "message"sv);
+      prompt.set("message"sv, name_of(message));
+      prompt.set("rpId"sv, rp_id);
+      show_passkey_prompt(m_view_id, prompt);
+    };
+  }
 
 private:
   explicit FlutterViewImpl(int view_id)
@@ -4021,6 +4542,99 @@ void set_crash_state_callback(int view_id, CrashStateCallback callback) {
     it->second->report_crash_state();
 }
 
+void set_passkey_prompt_callback(PasskeyPromptCallback callback) {
+  g_passkey_prompt_callback = callback;
+}
+
+void respond_passkey_prompt(uint64_t id, const char *answer_json) {
+  auto it = g_passkey_prompts.find(id);
+  if (it == g_passkey_prompts.end() || !answer_json)
+    return;
+  auto prompt = std::move(it->second);
+  g_passkey_prompts.erase(it);
+  auto parsed =
+      JsonValue::from_string(StringView{answer_json, strlen(answer_json)});
+  if (parsed.is_error() || !parsed.value().is_object())
+    prompt.answer(JsonObject {});
+  else
+    prompt.answer(parsed.value().as_object());
+}
+
+void set_passkey_request_callback(PasskeyRequestCallback callback) {
+  g_passkey_request_callback = callback;
+  if (callback)
+    use_platform_passkeys();
+}
+
+void respond_passkey_request(uint64_t id, const char *response_json,
+                             const char *error_name) {
+  auto it = g_passkey_requests.find(id);
+  if (it == g_passkey_requests.end())
+    return;
+  auto answer = std::move(it->second);
+  g_passkey_requests.erase(it);
+  Optional<JsonObject> credential;
+  if (response_json) {
+    auto parsed = JsonValue::from_string(
+        StringView{response_json, strlen(response_json)});
+    if (!parsed.is_error() && parsed.value().is_object())
+      credential = parsed.value().as_object();
+  }
+  StringView error =
+      error_name ? StringView{error_name, strlen(error_name)} : StringView{};
+  answer(credential, error);
+}
+
+void set_pointer_lock_callback(int view_id, PointerLockCallback callback) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return;
+  std::lock_guard lock(it->second->m_info_mutex);
+  it->second->m_pointer_lock_callback = callback;
+}
+
+void exit_pointer_lock(int view_id) {
+  auto it = g_web_views.find(view_id);
+  if (it != g_web_views.end())
+    it->second->exit_pointer_lock();
+}
+
+void dispatch_pointer_lock_motion(int view_id, double dx, double dy,
+                                  int buttons, int modifiers) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end() || !it->second->m_pointer_locked)
+    return;
+  it->second->m_locked_wander_x += dx;
+  it->second->m_locked_wander_y += dy;
+  // The position is replaced with the locked one on the way in.
+  it->second->dispatch_mouse_event(LADYBIRD_MOUSE_MOVE, 0, 0, 0, buttons,
+                                   modifiers, 0, 0, LADYBIRD_WHEEL_DISCRETE,
+                                   LADYBIRD_SCROLL_PHASE_NONE);
+}
+
+void set_unhandled_key_callback(int view_id, UnhandledKeyCallback callback) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return;
+  std::lock_guard lock(it->second->m_info_mutex);
+  it->second->m_unhandled_key_callback = callback;
+}
+
+double step_page_zoom(int view_id, int step) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return 1.0;
+  // NB: Not set_zoom(): that one is the C interface's, for the screen's pixel
+  //     density.
+  if (step > 0)
+    it->second->zoom_in();
+  else if (step < 0)
+    it->second->zoom_out();
+  else
+    it->second->reset_zoom();
+  return it->second->zoom_level();
+}
+
 void set_fullscreen_change_callback(int view_id,
                                     FullscreenChangeCallback callback) {
   auto it = g_web_views.find(view_id);
@@ -4069,6 +4683,62 @@ void set_marked_text_from_input_method(int view_id, const char *text) {
     return;
   it->second->set_marked_text_from_input_method(
       Utf16String::from_utf8(StringView{text, strlen(text)}));
+}
+
+void commit_text_replacing(int view_id, const char *text, int start,
+                           int length) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end() || !text)
+    return;
+  it->second->commit_text_from_input_method(
+      Utf16String::from_utf8(StringView{text, strlen(text)}), start, length);
+}
+
+void set_selection_from_input_method(int view_id, int anchor_offset,
+                                     int focus_offset) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return;
+  it->second->set_selection_from_input_method(anchor_offset, focus_offset);
+}
+
+char *get_input_method_state_json(int view_id) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return nullptr;
+  auto const &state = it->second->input_method_state();
+  JsonObject json;
+  json.set("enabled"sv, state.is_enabled);
+  json.set("cursor"sv, state.cursor_position);
+  json.set("anchor"sv, state.anchor_position);
+  json.set("before"sv, state.text_before_cursor.to_utf8());
+  json.set("after"sv, state.text_after_cursor.to_utf8());
+  auto serialized = json.serialized().to_byte_string();
+  return strdup(serialized.characters());
+}
+
+void autofill_page_fields(int view_id, const char *fields_json) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end() || !fields_json)
+    return;
+  auto parsed =
+      JsonValue::from_string(StringView{fields_json, strlen(fields_json)});
+  if (parsed.is_error() || !parsed.value().is_array())
+    return;
+  Vector<u64> ids;
+  Vector<Utf16String> values;
+  parsed.value().as_array().for_each([&](JsonValue const &entry) {
+    if (!entry.is_object())
+      return;
+    auto id = entry.as_object().get_u64("id"sv);
+    auto value = entry.as_object().get_string("value"sv);
+    if (!id.has_value() || !value.has_value())
+      return;
+    ids.append(*id);
+    values.append(Utf16String::from_utf8(value->bytes_as_string_view()));
+  });
+  if (!ids.is_empty())
+    it->second->autofill_fields(move(ids), move(values));
 }
 
 void unmark_text_from_input_method(int view_id) {

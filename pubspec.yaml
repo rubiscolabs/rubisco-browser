@@ -18,6 +18,8 @@ dependencies:
     path: packages/bird_core
   bird_devtools:
     path: packages/bird_devtools
+  bird_passkeys:
+    path: packages/bird_passkeys
   bird_extensions:
     path: packages/bird_extensions
   bird_session:

@@ -5,6 +5,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ladybird/ladybird.dart';
 import 'package:rubisco_browser/features/settings/engine_settings.dart';
+import 'package:rubisco_browser/features/settings/frame_statistics_setting.dart';
 import 'package:rubisco_browser/features/settings/settings_controller.dart';
 
 const double _sidebarWidth = 208;
@@ -198,10 +199,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             children: [
               Text(
                 _section.title,
-                style: context.birdText(
-                  size: 22,
-                  weight: FontWeight.w600,
-                ),
+                style: context.birdText(size: 22, weight: FontWeight.w600),
               ),
               const SizedBox(height: 4),
               Text(
@@ -241,8 +239,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               BirdOption('light', 'Light'),
               BirdOption('dark', 'Dark'),
             ],
-            onChanged: (value) =>
-                _apply({'appearance': {'interfaceTheme': value}}),
+            onChanged: (value) => _apply({
+              'appearance': {'interfaceTheme': value},
+            }),
           ),
         ),
         _SettingRow(
@@ -257,8 +256,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               BirdOption('light', 'Light'),
               BirdOption('dark', 'Dark'),
             ],
-            onChanged: (value) =>
-                _apply({'appearance': {'websiteColorScheme': value}}),
+            onChanged: (value) => _apply({
+              'appearance': {'websiteColorScheme': value},
+            }),
           ),
         ),
       ],
@@ -284,8 +284,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 for (final engine in engines)
                   BirdOption(engine.name, engine.name),
               ],
-              onChanged: (name) =>
-                  _apply({'searchEngine': {'engine': name.isEmpty ? null : name}}),
+              onChanged: (name) => _apply({
+                'searchEngine': {'engine': name.isEmpty ? null : name},
+              }),
             ),
           ),
         ],
@@ -389,8 +390,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           control: BirdSwitch(
             value: settings.autoscroll,
             semanticLabel: 'Scroll with the middle mouse button',
-            onChanged: (value) =>
-                _apply({'browsingBehavior': {'enableAutoscroll': value}}),
+            onChanged: (value) => _apply({
+              'browsingBehavior': {'enableAutoscroll': value},
+            }),
           ),
         ),
         if (Platform.isLinux)
@@ -400,8 +402,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             control: BirdSwitch(
               value: settings.primaryPaste,
               semanticLabel: 'Paste with the middle mouse button',
-              onChanged: (value) =>
-                  _apply({'browsingBehavior': {'enablePrimaryPaste': value}}),
+              onChanged: (value) => _apply({
+                'browsingBehavior': {'enablePrimaryPaste': value},
+              }),
             ),
           ),
       ],
@@ -425,8 +428,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 if (!_zoomLevels.contains(zoom))
                   BirdOption(zoom, '${(zoom * 100).round()}%'),
               ],
-              onChanged: (value) =>
-                  _apply({'content': {'defaultZoomLevelFactor': value}}),
+              onChanged: (value) => _apply({
+                'content': {'defaultZoomLevelFactor': value},
+              }),
             ),
           ),
           _SettingRow(
@@ -436,8 +440,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
             control: BirdSwitch(
               value: settings.forceDark,
               semanticLabel: 'Force dark mode',
-              onChanged: (value) =>
-                  _apply({'content': {'enableForceDark': value}}),
+              onChanged: (value) => _apply({
+                'content': {'enableForceDark': value},
+              }),
             ),
           ),
         ],
@@ -450,8 +455,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
       children: [
         _SettingRow(
           title: 'Global Privacy Control',
-          description:
-              'Ask every site not to sell or share what you do on it.',
+          description: 'Ask every site not to sell or share what you do on it.',
           control: BirdSwitch(
             value: settings.globalPrivacyControl,
             semanticLabel: 'Global Privacy Control',
@@ -464,8 +468,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           control: BirdSwitch(
             value: settings.contentBlockerEnabled,
             semanticLabel: 'Content blocking',
-            onChanged: (value) =>
-                _apply({'contentBlockers': {'enabled': value}}),
+            onChanged: (value) => _apply({
+              'contentBlockers': {'enabled': value},
+            }),
           ),
         ),
         _SettingRow(
@@ -476,8 +481,9 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
           control: BirdSwitch(
             value: settings.backgroundNetworkingEnabled,
             semanticLabel: 'Background networking',
-            onChanged: (value) =>
-                _apply({'backgroundNetworking': {'enabled': value}}),
+            onChanged: (value) => _apply({
+              'backgroundNetworking': {'enabled': value},
+            }),
           ),
         ),
         _SettingRow(
@@ -500,6 +506,21 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   ];
 
   List<Widget> _advanced(EngineSettings settings) => [
+    _SectionCard(
+      children: [
+        _SettingRow(
+          title: 'Frame statistics',
+          description:
+              'Draws how fast frames are made and shown over every page.',
+          control: BirdSwitch(
+            value: ref.watch(frameStatisticsProvider),
+            semanticLabel: 'Frame statistics',
+            onChanged: ref.read(frameStatisticsProvider.notifier).change,
+          ),
+        ),
+      ],
+    ),
+    const SizedBox(height: 12),
     _SectionCard(
       children: [
         for (final definition in ref.watch(configVariableDefinitionsProvider))

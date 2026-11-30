@@ -12,6 +12,7 @@ import 'package:ladybird/src/models/context_menu_target.dart';
 import 'package:ladybird/src/models/download.dart';
 import 'package:ladybird/src/models/page_crash.dart';
 import 'package:ladybird/src/models/session_history.dart';
+import 'package:ladybird/src/models/unhandled_key.dart';
 import 'package:ladybird/src/models/settings.dart';
 import 'dart:ui' as ui;
 
@@ -128,6 +129,35 @@ class LadybirdController {
   late final ffi.NativeCallable<ffi.Void Function(ffi.Int, ffi.Bool)>
   _fullscreenChangeCallback;
   late final ffi.NativeCallable<CrashStateCallbackFunction> _crashStateCallback;
+  late final ffi.NativeCallable<UnhandledKeyCallbackFunction>
+  _unhandledKeyCallback;
+  late final ffi.NativeCallable<PointerLockCallbackFunction>
+  _pointerLockCallback;
+
+  /// Whether the page has locked the pointer: the system's is then to be kept
+  /// still and hidden, as [LadybirdView] sees to.
+  final ValueNotifier<bool> pointerLockNotifier = ValueNotifier(false);
+
+  void _onPointerLockChange(int viewId, bool locked) {
+    if (viewId == _viewId) pointerLockNotifier.value = locked;
+  }
+
+  /// Takes the pointer back from the page.
+  void exitPointerLock() => _bindings.exit_pointer_lock(_viewId);
+
+  /// How far the mouse moved while the pointer is locked, in device pixels.
+  void dispatchPointerLockMotion(
+    double dx,
+    double dy, {
+    int buttons = 0,
+    int modifiers = 0,
+  }) => _bindings.dispatch_pointer_lock_motion(
+    _viewId,
+    dx,
+    dy,
+    buttons,
+    modifiers,
+  );
   late final ffi.NativeCallable<
     ffi.Void Function(ffi.Int, ffi.Int, ffi.Int, ffi.Bool)
   >
@@ -233,6 +263,11 @@ class LadybirdController {
   // null when no editable element is focused. Embedders (LadybirdView) use the
   // null <-> non-null transition to attach/detach a platform soft keyboard.
   final ValueNotifier<ui.Rect?> inputCaretRectNotifier = ValueNotifier(null);
+
+  /// Counts the engine's reports of the focused field: of its text, its cursor
+  /// and which field it is.
+  final ValueNotifier<int> inputStateNotifier = ValueNotifier(0);
+  bool _inputStateClosed = false;
 
   int get viewId => _viewId;
 
@@ -444,6 +479,24 @@ class LadybirdController {
       _crashStateCallback.nativeFunction,
     );
 
+    _pointerLockCallback =
+        ffi.NativeCallable<PointerLockCallbackFunction>.listener(
+          _onPointerLockChange,
+        );
+    _bindings.set_pointer_lock_callback(
+      _viewId,
+      _pointerLockCallback.nativeFunction,
+    );
+
+    _unhandledKeyCallback =
+        ffi.NativeCallable<UnhandledKeyCallbackFunction>.listener(
+          _onUnhandledKey,
+        );
+    _bindings.set_unhandled_key_callback(
+      _viewId,
+      _unhandledKeyCallback.nativeFunction,
+    );
+
     _touchResultCallback =
         ffi.NativeCallable<
           ffi.Void Function(ffi.Int, ffi.Int, ffi.Int, ffi.Bool)
@@ -557,6 +610,35 @@ class LadybirdController {
     );
     malloc.free(crashedUrl);
   }
+
+  static final StreamController<UnhandledPageKey> _unhandledKeys =
+      StreamController<UnhandledPageKey>.broadcast();
+
+  /// The keys pages were given and left alone, which are the browser's to make
+  /// shortcuts of.
+  static Stream<UnhandledPageKey> get unhandledKeys => _unhandledKeys.stream;
+
+  void _onUnhandledKey(
+    int viewId,
+    int type,
+    int keycode,
+    int modifiers,
+    bool repeat,
+  ) {
+    if (type != 0) return; // Only what was pressed, not what was let go.
+    _unhandledKeys.add(
+      UnhandledPageKey(
+        viewId: viewId,
+        keycode: keycode,
+        modifiers: modifiers,
+        repeat: repeat,
+      ),
+    );
+  }
+
+  /// Zooms the page one step in (1) or out (-1), or back to its normal size
+  /// (0). Returns the zoom it is at, where 1 is normal.
+  double stepPageZoom(int step) => _bindings.step_page_zoom(_viewId, step);
 
   void _onLoadingStateChange(bool isLoading) {
     isLoadingNotifier.value = isLoading;
@@ -679,6 +761,10 @@ class LadybirdController {
     int height,
   ) {
     if (viewId != _viewId) return;
+    // After the caret, so that who hears of the report sees the caret it is of.
+    scheduleMicrotask(() {
+      if (!_inputStateClosed) inputStateNotifier.value++;
+    });
     inputCaretRectNotifier.value = hasRect
         ? ui.Rect.fromLTWH(
             x.toDouble(),
@@ -1240,6 +1326,57 @@ class LadybirdController {
     _bindings.unmark_text_from_input_method(_viewId);
   }
 
+  /// Commits [text] over the stretch [length] long that begins [start] from the
+  /// cursor.
+  void commitTextReplacing(String text, int start, int length) {
+    final textPointer = text.toNativeUtf8();
+    _bindings.commit_text_replacing(
+      _viewId,
+      textPointer.cast<ffi.Char>(),
+      start,
+      length,
+    );
+    malloc.free(textPointer);
+  }
+
+  /// Moves the selection to offsets from the cursor.
+  void setSelectionFromInputMethod(int anchorOffset, int focusOffset) {
+    _bindings.set_selection_from_input_method(
+      _viewId,
+      anchorOffset,
+      focusOffset,
+    );
+  }
+
+  /// What the engine last said is around the cursor of the focused field.
+  ({String before, String after, int selectionOffset}) focusedFieldText() {
+    const nothing = (before: '', after: '', selectionOffset: 0);
+    final pointer = _bindings.get_input_method_state_json(_viewId);
+    if (pointer == ffi.nullptr) return nothing;
+    final json = pointer.cast<Utf8>().toDartString();
+    malloc.free(pointer);
+    final decoded = jsonDecode(json);
+    if (decoded is! Map) return nothing;
+    final cursor = decoded['cursor'];
+    final anchor = decoded['anchor'];
+    return (
+      before: decoded['before'] as String? ?? '',
+      after: decoded['after'] as String? ?? '',
+      selectionOffset: cursor is int && anchor is int ? anchor - cursor : 0,
+    );
+  }
+
+  /// Fills fields of the focused document, by the ids [focusedFieldJson] gave
+  /// them.
+  void autofillFields(Map<int, String> values) {
+    final json = jsonEncode([
+      for (final MapEntry(:key, :value) in values.entries)
+        {'id': key, 'value': value},
+    ]).toNativeUtf8();
+    _bindings.autofill_page_fields(_viewId, json.cast<ffi.Char>());
+    malloc.free(json);
+  }
+
   // One texture per view, kept for as long as the view lives. Creating a
   // texture is a platform call, so a texture made per mount left the frames
   // before it resolved with nothing to paint -- which is what showed the window
@@ -1659,6 +1796,8 @@ class LadybirdController {
     _bindings.set_input_caret_rect_change_callback(_viewId, ffi.nullptr);
     _bindings.set_fullscreen_change_callback(_viewId, ffi.nullptr);
     _bindings.set_crash_state_callback(_viewId, ffi.nullptr);
+    _bindings.set_unhandled_key_callback(_viewId, ffi.nullptr);
+    _bindings.set_pointer_lock_callback(_viewId, ffi.nullptr);
     _bindings.set_navigation_history_change_callback(_viewId, ffi.nullptr);
     if (hasTouchInput) {
       _bindings.set_touch_result_callback(_viewId, ffi.nullptr);
@@ -1673,6 +1812,8 @@ class LadybirdController {
     sessionHistoryNotifier.dispose();
     mouseCursorNotifier.dispose();
     inputCaretRectNotifier.dispose();
+    _inputStateClosed = true;
+    inputStateNotifier.dispose();
     _resizeCallback.close();
     _urlChangeCallback.close();
     _titleChangeCallback.close();
@@ -1686,6 +1827,9 @@ class LadybirdController {
     _inputCaretRectChangeCallback.close();
     _fullscreenChangeCallback.close();
     _crashStateCallback.close();
+    _unhandledKeyCallback.close();
+    _pointerLockCallback.close();
+    pointerLockNotifier.dispose();
     crashNotifier.dispose();
     _touchResultCallback.close();
     _navigationHistoryChangeCallback.close();

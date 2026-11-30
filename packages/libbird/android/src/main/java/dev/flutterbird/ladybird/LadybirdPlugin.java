@@ -19,13 +19,15 @@ import java.util.HashMap;
 import java.util.Map;
 
 import io.flutter.embedding.engine.plugins.FlutterPlugin;
+import io.flutter.embedding.engine.plugins.activity.ActivityAware;
+import io.flutter.embedding.engine.plugins.activity.ActivityPluginBinding;
 import io.flutter.plugin.common.MethodCall;
 import io.flutter.plugin.common.MethodChannel;
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler;
 import io.flutter.plugin.common.MethodChannel.Result;
 import io.flutter.view.TextureRegistry;
 
-public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler {
+public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, ActivityAware {
 
     static {
         // SDL registers JNI methods for org.libsdl.app.* during JNI_OnLoad.
@@ -62,6 +64,8 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler {
     };
 
     private MethodChannel channel;
+    private PageAutofill autofill;
+    private PointerCapture pointerCapture;
     private TextureRegistry textureRegistry;
     private boolean pumpScheduled = false;
     private long pumpRequests = 0;
@@ -73,6 +77,8 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler {
         textureRegistry = flutterPluginBinding.getTextureRegistry();
         channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), "ladybird");
         channel.setMethodCallHandler(this);
+        autofill = new PageAutofill(flutterPluginBinding.getBinaryMessenger());
+        pointerCapture = new PointerCapture(flutterPluginBinding.getBinaryMessenger());
 
         try {
             LadybirdRuntimeFiles.RuntimeConfiguration runtimeConfiguration = LadybirdRuntimeFiles
@@ -91,6 +97,36 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler {
         renderThread = new android.os.HandlerThread("LadybirdRenderThread");
         renderThread.start();
         renderHandler = new Handler(renderThread.getLooper());
+    }
+
+    @Override
+    public void onAttachedToActivity(ActivityPluginBinding binding) {
+        if (autofill != null) {
+            autofill.setActivity(binding.getActivity());
+        }
+        if (pointerCapture != null) {
+            pointerCapture.setActivity(binding.getActivity());
+        }
+    }
+
+    @Override
+    public void onReattachedToActivityForConfigChanges(ActivityPluginBinding binding) {
+        onAttachedToActivity(binding);
+    }
+
+    @Override
+    public void onDetachedFromActivityForConfigChanges() {
+        onDetachedFromActivity();
+    }
+
+    @Override
+    public void onDetachedFromActivity() {
+        if (autofill != null) {
+            autofill.setActivity(null);
+        }
+        if (pointerCapture != null) {
+            pointerCapture.setActivity(null);
+        }
     }
 
     @Override
@@ -121,6 +157,10 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler {
         activeTextures.clear();
 
         channel.setMethodCallHandler(null);
+        autofill.dispose();
+        autofill = null;
+        pointerCapture.dispose();
+        pointerCapture = null;
         textureRegistry = null;
 
         if (renderThread != null) {

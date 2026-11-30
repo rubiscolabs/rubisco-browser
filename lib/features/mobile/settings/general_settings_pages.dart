@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:rubisco_browser/features/mobile/settings/settings_widgets.dart';
 import 'package:rubisco_browser/features/mobile/state/mobile_preferences.dart';
 import 'package:rubisco_browser/features/mobile/theme/mobile_theme.dart';
+import 'package:rubisco_browser/features/settings/frame_statistics_setting.dart';
 import 'package:rubisco_browser/features/settings/settings_controller.dart';
 
 /// The zooms a page can start at, as the engine's `defaultZoomLevelFactor`.
@@ -346,6 +347,17 @@ class EngineSettingsPage extends ConsumerWidget {
     return SettingsScreen(
       title: 'Engine options',
       children: [
+        SettingsGroup(
+          children: [
+            SettingsSwitchRow(
+              title: 'Frame statistics',
+              subtitle:
+                  'Draws how fast frames are made and shown over every page',
+              value: ref.watch(frameStatisticsProvider),
+              onChanged: ref.read(frameStatisticsProvider.notifier).change,
+            ),
+          ],
+        ),
         if (definitions.isEmpty)
           const SettingsGroup(
             children: [SettingsRow(title: 'The engine offers none.')],

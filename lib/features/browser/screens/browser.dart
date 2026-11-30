@@ -1,27 +1,24 @@
 import 'dart:async';
 import 'package:bird_core/bird_core.dart';
 import 'package:bird_ui/bird_ui.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' show Theme;
 import 'package:rubisco_browser/features/browser/components/find/find_bar.dart';
-import 'package:rubisco_browser/features/devtools/browser_devtools.dart';
-import 'package:rubisco_browser/features/browser/state/find_in_page.dart';
 import 'package:rubisco_browser/features/browser/components/browser_window.dart';
+import 'package:rubisco_browser/features/browser/shortcuts/window_shortcuts.dart';
+import 'package:rubisco_browser/features/passkeys/passkey_prompts.dart';
 import 'package:rubisco_browser/features/browser/components/desktop/omnibox/omnibox_bar.dart';
 import 'package:rubisco_browser/features/browser/components/desktop/tabs/tab_bar.dart';
 import 'package:rubisco_browser/features/browser/components/desktop/tabs/tab_preview_capturer.dart';
 import 'package:rubisco_browser/features/browser/components/desktop/tabs/vertical_tab_sidebar.dart';
 import 'package:rubisco_browser/features/browser/state/fullscreen_mode.dart';
 import 'package:rubisco_browser/features/browser/state/history_bitmap_cache.dart';
-import 'package:rubisco_browser/features/browser/state/tab_actions.dart';
 import 'package:rubisco_browser/features/browser/state/tab_layout_mode.dart';
 import 'package:rubisco_browser/features/mobile/browser/mobile_browser_layout.dart';
 import 'package:rubisco_browser/features/mobile/mobile_platform.dart';
-import 'package:rubisco_browser/features/windows/browser_shell.dart';
+import 'package:rubisco_browser/features/settings/frame_statistics_setting.dart';
 import 'package:rubisco_browser/features/windows/window_scope.dart';
-import 'package:rubisco_browser/features/windows/window_system.dart';
 import 'package:ladybird/ladybird.dart';
 
 class BrowserWindowScreen extends ConsumerStatefulWidget {
@@ -33,7 +30,8 @@ class BrowserWindowScreen extends ConsumerStatefulWidget {
       _BrowserWindowScreenState();
 }
 
-class _BrowserWindowScreenState extends ConsumerState<BrowserWindowScreen> {
+class _BrowserWindowScreenState extends ConsumerState<BrowserWindowScreen>
+    with WindowShortcuts, PasskeyPrompts {
   static const Duration _kLayoutTransitionDuration = Duration(
     milliseconds: 240,
   );
@@ -44,9 +42,17 @@ class _BrowserWindowScreenState extends ConsumerState<BrowserWindowScreen> {
   late int _windowId;
 
   @override
+  int get shortcutWindowId => _windowId;
+
+  @override
+  int get shortcutViewId => widget.viewId;
+
+  @override
+  int get passkeyViewId => widget.viewId;
+
+  @override
   void initState() {
     super.initState();
-    HardwareKeyboard.instance.addHandler(_handleKeyEvent);
 
     // Every tab's view texture is created fresh here (each tab is its own
     // route), so a switched-to tab starts with a texture that has nothing to
@@ -56,6 +62,11 @@ class _BrowserWindowScreenState extends ConsumerState<BrowserWindowScreen> {
     // The desktop interface has its own theme; the phone's is Material's.
     LadybirdView.interfaceBrightnessProvider = (context) =>
         BirdTheme.maybeOf(context)?.brightness ?? Theme.of(context).brightness;
+    // Read as the first screen appears, so that a view knows from the start.
+    // Not while widgets are being built, when providers cannot be made.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) ref.read(frameStatisticsProvider);
+    });
   }
 
   @override
@@ -66,46 +77,8 @@ class _BrowserWindowScreenState extends ConsumerState<BrowserWindowScreen> {
 
   @override
   void dispose() {
-    HardwareKeyboard.instance.removeHandler(_handleKeyEvent);
     _fullscreenHintTimer?.cancel();
     super.dispose();
-  }
-
-  bool _isPrimaryShortcutModifierPressed() {
-    final pressed = HardwareKeyboard.instance.logicalKeysPressed;
-    final hasControl =
-        pressed.contains(LogicalKeyboardKey.controlLeft) ||
-        pressed.contains(LogicalKeyboardKey.controlRight);
-    final hasMeta =
-        pressed.contains(LogicalKeyboardKey.metaLeft) ||
-        pressed.contains(LogicalKeyboardKey.metaRight);
-    return hasControl || hasMeta;
-  }
-
-  bool _isShiftPressed() {
-    final pressed = HardwareKeyboard.instance.logicalKeysPressed;
-    return pressed.contains(LogicalKeyboardKey.shiftLeft) ||
-        pressed.contains(LogicalKeyboardKey.shiftRight);
-  }
-
-  void _openNewTab() {
-    BrowserTabActions.openNewTab(ref, context);
-  }
-
-  void _closeCurrentTab() {
-    BrowserTabActions.closeTab(
-      context,
-      currentViewId: widget.viewId,
-      closeViewId: widget.viewId,
-    );
-  }
-
-  void _reopenClosedTab() {
-    BrowserTabActions.reopenClosedTab(ref, context);
-  }
-
-  void _toggleTabLayoutMode() {
-    ref.read(browserTabLayoutModeControllerProvider.notifier).toggle();
   }
 
   // A platform-level exit gesture (tapping the overlay button, an Android
@@ -125,71 +98,6 @@ class _BrowserWindowScreenState extends ConsumerState<BrowserWindowScreen> {
       if (!mounted) return;
       setState(() => _showFullscreenHint = false);
     });
-  }
-
-  bool _handleKeyEvent(KeyEvent event) {
-    if (event is! KeyDownEvent) return false;
-    // Before the others: some of these need no Command or Control.
-    if (handleDevToolsShortcut(
-      ref,
-      event,
-      windowId: _windowId,
-      tabId: widget.viewId,
-    )) {
-      return true;
-    }
-    if (!_isPrimaryShortcutModifierPressed()) return false;
-    // Searching, with the keyboard in the developer tools, is theirs.
-    if (devToolsHasFocus(ref, widget.viewId) &&
-        (event.logicalKey == LogicalKeyboardKey.keyF ||
-            event.logicalKey == LogicalKeyboardKey.keyG)) {
-      return false;
-    }
-    // Keyboard handlers hear every window's keys, so each acts only on its own.
-    final windows = ref.read(windowSystemProvider);
-    if (!windows.claimShortcut(_windowId, event)) return false;
-
-    if (windows.supportsMultipleWindows) {
-      if (event.logicalKey == LogicalKeyboardKey.keyN) {
-        ref.read(browserShellProvider).openWindow();
-        return true;
-      }
-      if (event.logicalKey == LogicalKeyboardKey.keyW && _isShiftPressed()) {
-        ref.read(browserShellProvider).closeWindow(_windowId);
-        return true;
-      }
-    }
-
-    if (event.logicalKey == LogicalKeyboardKey.keyF && !_isShiftPressed()) {
-      FindInPage.instance.open(widget.viewId);
-      return true;
-    }
-    if (event.logicalKey == LogicalKeyboardKey.keyG) {
-      FindInPage.instance.step(widget.viewId, forwards: !_isShiftPressed());
-      return true;
-    }
-
-    if (event.logicalKey == LogicalKeyboardKey.keyT) {
-      // Shift+T brings the last closed tab back instead of opening a blank one.
-      if (_isShiftPressed()) {
-        _reopenClosedTab();
-      } else {
-        _openNewTab();
-      }
-      return true;
-    }
-
-    if (event.logicalKey == LogicalKeyboardKey.keyW) {
-      _closeCurrentTab();
-      return true;
-    }
-
-    if (event.logicalKey == LogicalKeyboardKey.keyS && _isShiftPressed()) {
-      _toggleTabLayoutMode();
-      return true;
-    }
-
-    return false;
   }
 
   @override

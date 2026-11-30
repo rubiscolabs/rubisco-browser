@@ -613,6 +613,28 @@ class LadybirdBindings {
   late final _set_crash_state_callback = _set_crash_state_callbackPtr
       .asFunction<void Function(int, CrashStateCallback)>();
 
+  void set_unhandled_key_callback(int view_id, UnhandledKeyCallback callback) {
+    return _set_unhandled_key_callback(view_id, callback);
+  }
+
+  late final _set_unhandled_key_callbackPtr =
+      _lookup<
+        ffi.NativeFunction<ffi.Void Function(ffi.Int, UnhandledKeyCallback)>
+      >('set_unhandled_key_callback');
+  late final _set_unhandled_key_callback = _set_unhandled_key_callbackPtr
+      .asFunction<void Function(int, UnhandledKeyCallback)>();
+
+  double step_page_zoom(int view_id, int step) {
+    return _step_page_zoom(view_id, step);
+  }
+
+  late final _step_page_zoomPtr =
+      _lookup<ffi.NativeFunction<ffi.Double Function(ffi.Int, ffi.Int)>>(
+        'step_page_zoom',
+      );
+  late final _step_page_zoom = _step_page_zoomPtr
+      .asFunction<double Function(int, int)>();
+
   void set_fullscreen_change_callback(
     int view_id,
     FullscreenChangeCallback callback,
@@ -723,6 +745,83 @@ class LadybirdBindings {
       );
   late final _unmark_text_from_input_method = _unmark_text_from_input_methodPtr
       .asFunction<void Function(int)>();
+
+  void commit_text_replacing(int view_id, ffi.Pointer<ffi.Char> text, int start, int length) {
+    return _commit_text_replacing(view_id, text, start, length);
+  }
+
+  late final _commit_text_replacingPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Pointer<ffi.Char>, ffi.Int, ffi.Int)>>(
+        'commit_text_replacing',
+      );
+  late final _commit_text_replacing = _commit_text_replacingPtr
+      .asFunction<void Function(int, ffi.Pointer<ffi.Char>, int, int)>();
+
+  void set_selection_from_input_method(int view_id, int anchor_offset, int focus_offset) {
+    return _set_selection_from_input_method(view_id, anchor_offset, focus_offset);
+  }
+
+  late final _set_selection_from_input_methodPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Int, ffi.Int)>>(
+        'set_selection_from_input_method',
+      );
+  late final _set_selection_from_input_method = _set_selection_from_input_methodPtr
+      .asFunction<void Function(int, int, int)>();
+
+  ffi.Pointer<ffi.Char> get_input_method_state_json(int view_id) {
+    return _get_input_method_state_json(view_id);
+  }
+
+  late final _get_input_method_state_jsonPtr =
+      _lookup<ffi.NativeFunction<ffi.Pointer<ffi.Char> Function(ffi.Int)>>(
+        'get_input_method_state_json',
+      );
+  late final _get_input_method_state_json = _get_input_method_state_jsonPtr
+      .asFunction<ffi.Pointer<ffi.Char> Function(int)>();
+
+  void autofill_page_fields(int view_id, ffi.Pointer<ffi.Char> fields_json) {
+    return _autofill_page_fields(view_id, fields_json);
+  }
+
+  late final _autofill_page_fieldsPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Pointer<ffi.Char>)>>(
+        'autofill_page_fields',
+      );
+  late final _autofill_page_fields = _autofill_page_fieldsPtr
+      .asFunction<void Function(int, ffi.Pointer<ffi.Char>)>();
+
+  void set_pointer_lock_callback(int view_id, PointerLockCallback callback) {
+    return _set_pointer_lock_callback(view_id, callback);
+  }
+
+  late final _set_pointer_lock_callbackPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, PointerLockCallback)>>(
+        'set_pointer_lock_callback',
+      );
+  late final _set_pointer_lock_callback = _set_pointer_lock_callbackPtr
+      .asFunction<void Function(int, PointerLockCallback)>();
+
+  void exit_pointer_lock(int view_id) {
+    return _exit_pointer_lock(view_id);
+  }
+
+  late final _exit_pointer_lockPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int)>>(
+        'exit_pointer_lock',
+      );
+  late final _exit_pointer_lock = _exit_pointer_lockPtr
+      .asFunction<void Function(int)>();
+
+  void dispatch_pointer_lock_motion(int view_id, double dx, double dy, int buttons, int modifiers) {
+    return _dispatch_pointer_lock_motion(view_id, dx, dy, buttons, modifiers);
+  }
+
+  late final _dispatch_pointer_lock_motionPtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Double, ffi.Double, ffi.Int, ffi.Int)>>(
+        'dispatch_pointer_lock_motion',
+      );
+  late final _dispatch_pointer_lock_motion = _dispatch_pointer_lock_motionPtr
+      .asFunction<void Function(int, double, double, int, int)>();
 
   void tick_ladybird() {
     return _tick_ladybird();
@@ -1480,6 +1579,30 @@ typedef TouchResultCallbackFunction =
     );
 typedef DartTouchResultCallbackFunction =
     void Function(int view_id, int pointer_id, int phase, bool claimed);
+typedef PointerLockCallback =
+    ffi.Pointer<ffi.NativeFunction<PointerLockCallbackFunction>>;
+typedef PointerLockCallbackFunction =
+    ffi.Void Function(ffi.Int view_id, ffi.Bool locked);
+typedef DartPointerLockCallbackFunction =
+    void Function(int view_id, bool locked);
+typedef UnhandledKeyCallback =
+    ffi.Pointer<ffi.NativeFunction<UnhandledKeyCallbackFunction>>;
+typedef UnhandledKeyCallbackFunction =
+    ffi.Void Function(
+      ffi.Int view_id,
+      ffi.Int type,
+      ffi.Int keycode,
+      ffi.Int modifiers,
+      ffi.Bool repeat,
+    );
+typedef DartUnhandledKeyCallbackFunction =
+    void Function(
+      int view_id,
+      int type,
+      int keycode,
+      int modifiers,
+      bool repeat,
+    );
 typedef CrashStateCallback =
     ffi.Pointer<ffi.NativeFunction<CrashStateCallbackFunction>>;
 typedef CrashStateCallbackFunction =

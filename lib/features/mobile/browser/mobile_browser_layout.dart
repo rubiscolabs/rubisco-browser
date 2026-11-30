@@ -2,13 +2,13 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:bird_core/bird_core.dart';
-import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:ladybird/ladybird.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rubisco_browser/features/browser/components/browser_window.dart';
+import 'package:rubisco_browser/features/browser/state/address_focus.dart';
 import 'package:rubisco_browser/features/browser/state/find_in_page.dart';
 import 'package:rubisco_browser/features/browser/state/fullscreen_mode.dart';
 import 'package:rubisco_browser/features/browser/state/omnibox_state.dart';
@@ -42,9 +42,6 @@ import 'package:rubisco_browser/features/windows/window_scope.dart';
 /// The gap between two pages during a swipe from one tab to the next.
 const double _tabGap = 18;
 
-// How far a finger goes up or down a page before the toolbar answers.
-const double _scrollSlop = 28;
-
 /// The phone's browser screen: the page, and the one toolbar under or over it.
 ///
 /// There is one of these for every tab in turn: showing another tab changes
@@ -63,9 +60,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
     with TickerProviderStateMixin {
   late final AnimationController _editor;
 
-  /// From 0, the toolbar in place, to 1, scrolled out of sight.
-  late final AnimationController _toolbarSlide;
-
   /// How far a swipe between tabs has taken the page, in logical pixels.
   late final AnimationController _tabSlide;
 
@@ -77,11 +71,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
   /// afresh, also one opened while the last is still leaving.
   int _editSession = 0;
 
-  // The page has the toolbar's room while the toolbar is away or on its way,
-  // so that it is only laid out again once for each trip.
-  bool _toolbarWantedHidden = false;
-  bool _pageHasToolbarRoom = false;
-
   /// The tab whose picture covers the page for the moment it takes the page
   /// itself to be shown after a swipe.
   int? _coverTab;
@@ -90,10 +79,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
   bool _openingTabs = false;
   bool _swiping = false;
 
-  int? _scrollPointer;
-  double _scrolled = 0;
-
-  LadybirdController? _watched;
   StreamSubscription<String>? _popupRequests;
   StreamSubscription<void>? _locationRefusals;
 
@@ -109,11 +94,8 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
       duration: const Duration(milliseconds: 260),
       reverseDuration: const Duration(milliseconds: 200),
     )..addStatusListener(_editorStatusChanged);
-    _toolbarSlide = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-    );
     _tabSlide = AnimationController.unbounded(vsync: this);
+    AddressFocusRequests.instance.addListener(_onAddressFocusRequested);
     unawaited(_listenForPopups());
     _locationRefusals = LadybirdLocationBridge.instance.refusals.listen(
       (_) => _explainLocationRefusal(),
@@ -187,9 +169,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
     // Another tab: nothing of the last one's stays up.
     _editing = false;
     _editor.value = 0;
-    _toolbarWantedHidden = false;
-    _pageHasToolbarRoom = false;
-    _toolbarSlide.value = 0;
     // A route change builds this, and an overlay may not change meanwhile.
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => PageSelectionToolbar.dismiss(),
@@ -200,76 +179,14 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
   void dispose() {
     unawaited(_popupRequests?.cancel());
     unawaited(_locationRefusals?.cancel());
-    _unwatch();
     _coverTimer?.cancel();
+    AddressFocusRequests.instance.removeListener(_onAddressFocusRequested);
     _editor.dispose();
-    _toolbarSlide.dispose();
     _tabSlide.dispose();
     WidgetsBinding.instance.addPostFrameCallback(
       (_) => PageSelectionToolbar.dismiss(),
     );
     super.dispose();
-  }
-
-  // ---------------------------------------------------------------- the page
-
-  void _watch(LadybirdController tab) {
-    if (identical(_watched, tab)) return;
-    _unwatch();
-    _watched = tab;
-    tab.urlNotifier.addListener(_pageChanged);
-    tab.isLoadingNotifier.addListener(_pageChanged);
-  }
-
-  void _unwatch() {
-    _watched?.urlNotifier.removeListener(_pageChanged);
-    _watched?.isLoadingNotifier.removeListener(_pageChanged);
-    _watched = null;
-  }
-
-  // A page on its way brings the toolbar back.
-  void _pageChanged() {
-    if (mounted) _setToolbarHidden(false);
-  }
-
-  void _setToolbarHidden(bool hidden) {
-    if (hidden == _toolbarWantedHidden) return;
-    _toolbarWantedHidden = hidden;
-    if (hidden) {
-      setState(() => _pageHasToolbarRoom = true);
-      _toolbarSlide.forward();
-      return;
-    }
-    _toolbarSlide.reverse().whenComplete(() {
-      if (!mounted || _toolbarWantedHidden) return;
-      setState(() => _pageHasToolbarRoom = false);
-    });
-  }
-
-  // The toolbar goes as the page is read down and comes back as the finger goes
-  // the other way. The engine does not say where a page is scrolled to, so it
-  // is the finger that is followed.
-  void _onPagePointerDown(PointerDownEvent event) {
-    if (event.kind != PointerDeviceKind.touch) return;
-    // A second finger is a pinch, not a scroll.
-    _scrollPointer = _scrollPointer == null ? event.pointer : -1;
-    _scrolled = 0;
-  }
-
-  void _onPagePointerMove(PointerMoveEvent event, LadybirdController tab) {
-    if (event.pointer != _scrollPointer || tab.isOnNewTabPage) return;
-    final dy = event.delta.dy;
-    if (dy == 0 || dy.abs() < event.delta.dx.abs()) return;
-    if (_scrolled.sign != dy.sign) _scrolled = 0;
-    _scrolled += dy;
-    if (_scrolled.abs() < _scrollSlop) return;
-    _setToolbarHidden(_scrolled < 0);
-  }
-
-  void _onPagePointerEnd(PointerEvent event) {
-    if (event.pointer == _scrollPointer || _scrollPointer == -1) {
-      _scrollPointer = null;
-    }
   }
 
   // ---------------------------------------------------------------- address
@@ -278,12 +195,18 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
     if (_editing) return;
     PageSelectionToolbar.dismiss();
     FindInPage.instance.close(widget.viewId);
-    _setToolbarHidden(false);
     setState(() {
       _editing = true;
       _editSession++;
     });
     _editor.forward();
+  }
+
+  // A keyboard's shortcut for the address bar.
+  void _onAddressFocusRequested() {
+    if (mounted && AddressFocusRequests.instance.viewId == widget.viewId) {
+      _editAddress();
+    }
   }
 
   void _closeEditor() {
@@ -366,7 +289,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
               .buildNavigationTarget(tab, text),
         );
       case 'move':
-        _setToolbarHidden(false);
         ref
             .read(mobilePreferencesProvider.notifier)
             .setAddressBar(
@@ -429,16 +351,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
       _closeEditor();
       FindInPage.instance.close(widget.viewId);
       FocusManager.instance.primaryFocus?.unfocus();
-      // Back at once rather than sliding, and laid out before the page is
-      // measured: the card grows back to where the page will be.
-      if (_pageHasToolbarRoom) {
-        _toolbarWantedHidden = false;
-        _toolbarSlide.value = 0;
-        setState(() => _pageHasToolbarRoom = false);
-        await WidgetsBinding.instance.endOfFrame;
-        if (!mounted) return;
-      }
-
       // The switcher shows each tab as it last was on screen, and this one is
       // on screen only until the switcher covers it. A picture that is slow to
       // take is not waited for: the last one will do.
@@ -602,7 +514,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
       case OverflowAction.share:
         await shareText(context, url, subject: tab.titleNotifier.value);
       case OverflowAction.findInPage:
-        _setToolbarHidden(false);
         FindInPage.instance.open(widget.viewId);
       case OverflowAction.copy:
         tab.copySelection();
@@ -630,7 +541,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
     );
 
     if (tab == null) return const SizedBox.shrink();
-    _watch(tab);
 
     final historyState = ref.watch(tabHistoryControllerProvider(viewId));
     final currentStep = historyState.effectiveCurrentStep;
@@ -717,16 +627,14 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
     // A bottom toolbar stays behind the keyboard rather than ride up on it.
     final showToolbar =
         !isFullscreen && !finding && !(atBottom && typingInPage);
-    final toolbarTakesRoom = showToolbar && !_pageHasToolbarRoom;
 
     final pageTop =
         safe.top +
         (finding && !isFullscreen ? kMobileFindBarHeight : 0) +
-        (!atBottom && toolbarTakesRoom ? kMobileToolbarHeight : 0);
+        (!atBottom && showToolbar ? kMobileToolbarHeight : 0);
     final pageBottom = typingInPage
         ? math.max(keyboard, safe.bottom)
-        : safe.bottom +
-              (atBottom && toolbarTakesRoom ? kMobileToolbarHeight : 0);
+        : safe.bottom + (atBottom && showToolbar ? kMobileToolbarHeight : 0);
 
     final iconBrightness = brightness == Brightness.dark
         ? Brightness.light
@@ -761,37 +669,25 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
               // Kept while out of use, so that its loading line carries on.
               child: Offstage(
                 offstage: !showToolbar,
-                child: AnimatedBuilder(
-                  animation: _toolbarSlide,
-                  builder: (context, toolbar) {
-                    final t = Curves.easeOutCubic.transform(
-                      _toolbarSlide.value,
-                    );
-                    return FractionalTranslation(
-                      translation: Offset(0, atBottom ? t : -t),
-                      child: toolbar,
-                    );
-                  },
-                  child: MobileToolbar(
-                    tab: tab,
-                    position: position,
-                    slide: _tabSlide,
-                    onHome: () => tab.navigate(tab.newTabUrl),
-                    onEditAddress: _editAddress,
-                    onAddressMenu: (anchor) => _showAddressMenu(tab, anchor),
-                    onSiteInfo: () => showPageInfoSheet(context, tab),
-                    onNewTab: _newTab,
-                    onTabs: _openTabSwitcher,
-                    onTabsMenu: _showTabsMenu,
-                    onMenu: (anchor) => _showMenu(tab, anchor),
-                    onSwipeStart: _onSwipeStart,
-                    onSwipeUpdate: _onSwipeUpdate,
-                    onSwipeEnd: _onSwipeEnd,
-                  ),
+                child: MobileToolbar(
+                  tab: tab,
+                  position: position,
+                  slide: _tabSlide,
+                  onHome: () => tab.navigate(tab.newTabUrl),
+                  onEditAddress: _editAddress,
+                  onAddressMenu: (anchor) => _showAddressMenu(tab, anchor),
+                  onSiteInfo: () => showPageInfoSheet(context, tab),
+                  onNewTab: _newTab,
+                  onTabs: _openTabSwitcher,
+                  onTabsMenu: _showTabsMenu,
+                  onMenu: (anchor) => _showMenu(tab, anchor),
+                  onSwipeStart: _onSwipeStart,
+                  onSwipeUpdate: _onSwipeUpdate,
+                  onSwipeEnd: _onSwipeEnd,
                 ),
               ),
             ),
-            // The system's bars, over a toolbar that slides under them.
+            // The system's bars.
             if (safe.top > 0)
               Positioned(
                 left: 0,
@@ -858,18 +754,11 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
   Widget _page(LadybirdController tab, int windowId) {
     final page = MobileBrowserScope(
       editAddress: _editAddress,
-      child: Listener(
-        behavior: HitTestBehavior.translucent,
-        onPointerDown: _onPagePointerDown,
-        onPointerMove: (event) => _onPagePointerMove(event, tab),
-        onPointerUp: _onPagePointerEnd,
-        onPointerCancel: _onPagePointerEnd,
-        child: BrowserWindow(
-          key: BrowserWindow.keyFor(windowId, widget.viewId),
-          viewId: widget.viewId,
-          // The toolbar has its own.
-          showLoadingBar: false,
-        ),
+      child: BrowserWindow(
+        key: BrowserWindow.keyFor(windowId, widget.viewId),
+        viewId: widget.viewId,
+        // The toolbar has its own.
+        showLoadingBar: false,
       ),
     );
 

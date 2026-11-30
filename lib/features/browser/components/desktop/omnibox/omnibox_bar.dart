@@ -3,6 +3,7 @@ import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:rubisco_browser/features/browser/state/address_focus.dart';
 import 'package:rubisco_browser/features/browser/state/find_in_page.dart';
 import 'package:rubisco_browser/features/devtools/browser_devtools.dart';
 import 'package:rubisco_browser/features/browser/components/browser_context_menu.dart';
@@ -91,6 +92,7 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
     super.initState();
     _omniboxFocusNode.addListener(_onOmniboxFocusChanged);
     _omniboxTextController.addListener(_onTrackedTextChanged);
+    AddressFocusRequests.instance.addListener(_onAddressFocusRequested);
     _syncTrackedTabController(widget.currentTabController);
   }
 
@@ -108,8 +110,23 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
     _omniboxTextController.removeListener(_onTrackedTextChanged);
     _omniboxTextController.dispose();
     _omniboxFocusNode.removeListener(_onOmniboxFocusChanged);
+    AddressFocusRequests.instance.removeListener(_onAddressFocusRequested);
     _omniboxFocusNode.dispose();
     super.dispose();
+  }
+
+  void _onAddressFocusRequested() {
+    final tracked = _trackedTabController;
+    if (!mounted || tracked == null) return;
+    if (AddressFocusRequests.instance.viewId != tracked.viewId) return;
+    _omniboxFocusNode.requestFocus();
+    // Selected whole, so that typing replaces the address.
+    _suppressTrackedTextSync = true;
+    _omniboxTextController.selection = TextSelection(
+      baseOffset: 0,
+      extentOffset: _omniboxTextController.text.length,
+    );
+    _suppressTrackedTextSync = false;
   }
 
   void _onOmniboxFocusChanged() {
@@ -152,7 +169,10 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
 
     if (!controller.hasNavigatedInitial) {
       _hideDefaultSearchHomeForTabs.add(controller.viewId);
-      if (!_omniboxStateByTab.containsKey(controller.viewId)) {
+      // Only a blank tab is waiting for an address. One opened to a page, as
+      // settings or a link is, keeps the keyboard out of the address bar.
+      if (!_omniboxStateByTab.containsKey(controller.viewId) &&
+          controller.isOnNewTabPage) {
         _focusOmniboxForNewTab(controller);
       }
     }

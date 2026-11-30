@@ -153,6 +153,10 @@ typedef void (*FullscreenChangeCallback)(int view_id, bool is_fullscreen);
 // sent elsewhere.
 typedef void (*CrashStateCallback)(int view_id, char *crashed_url,
                                    bool exceeded_memory_limit);
+typedef void (*PointerLockCallback)(int view_id, bool locked);
+// `type`, `keycode` and `modifiers` are as dispatch_key_event() took them.
+typedef void (*UnhandledKeyCallback)(int view_id, int type, int keycode,
+                                     int modifiers, bool repeat);
 // What the page made of a step of a touch sent with dispatch_touch_event():
 // `claimed` when it took the touch for its own use, so that the embedder must
 // not pan with it. `phase` is a LadybirdTouchPhase. Steps the engine merged into
@@ -197,6 +201,56 @@ set_fullscreen_change_callback(int view_id, FullscreenChangeCallback callback);
 // Calls the callback at once if the view's page has crashed already.
 LADYBIRD_API void set_crash_state_callback(int view_id,
                                            CrashStateCallback callback);
+// Calls the callback with each key the page was given and left alone: nothing
+// handled it and nothing called preventDefault(). That is when a browser may
+// make a shortcut of it.
+LADYBIRD_API void set_unhandled_key_callback(int view_id,
+                                             UnhandledKeyCallback callback);
+// ------------------------------------------------------------------ passkeys
+
+// What a page's passkey ceremony asks of the user, as a JSON object with a
+// "kind": "choice", "securityKey", "phone", "pin", "message" or "dismiss". The
+// string is the receiver's to free. Where the kind asks a question, answer it
+// with respond_passkey_prompt() and the id; "dismiss" takes back whatever the
+// view is being asked.
+typedef void (*PasskeyPromptCallback)(uint64_t id, int view_id,
+                                      char *prompt_json);
+LADYBIRD_API void set_passkey_prompt_callback(PasskeyPromptCallback callback);
+// {"choice": index} or {"choice": null} for a choice, {"pin": text or null}
+// for a PIN, and {"cancel": true} for a security key.
+LADYBIRD_API void respond_passkey_prompt(uint64_t id, const char *answer_json);
+
+// For a platform whose own service makes and uses passkeys, as Android's
+// Credential Manager does. Once a callback is set, every request goes to it as
+// {"origin": …, "clientDataJson": base64url, "request": the WebAuthn JSON of
+// the options}, with `type` "create" or "get". Both strings are the
+// receiver's to free.
+typedef void (*PasskeyRequestCallback)(uint64_t id, char *type,
+                                       char *request_json);
+LADYBIRD_API void set_passkey_request_callback(PasskeyRequestCallback callback);
+// The platform's answer: the WebAuthn JSON of the credential, or null and the
+// name of the DOMException the page is to get.
+LADYBIRD_API void respond_passkey_request(uint64_t id,
+                                          const char *response_json,
+                                          const char *error_name);
+
+// Calls the callback when a page locks the pointer, and when it gives it back
+// or has it taken. While it is locked the embedder is to keep the system's
+// pointer still and hidden, and to report the mouse with
+// dispatch_pointer_lock_motion().
+LADYBIRD_API void set_pointer_lock_callback(int view_id,
+                                            PointerLockCallback callback);
+// Takes the pointer back from the page, as when the user goes elsewhere.
+LADYBIRD_API void exit_pointer_lock(int view_id);
+// How far the mouse moved while the pointer is locked, in device pixels.
+// `buttons` and `modifiers` are as dispatch_mouse_event() takes them.
+LADYBIRD_API void dispatch_pointer_lock_motion(int view_id, double dx,
+                                               double dy, int buttons,
+                                               int modifiers);
+// Zooms the page one step in (a positive `step`) or out (a negative one), or
+// back to its normal size (0), as a browser's zoom keys do. The engine keeps
+// the zoom for the site. Returns the zoom the page is at, where 1 is normal.
+LADYBIRD_API double step_page_zoom(int view_id, int step);
 // Registers callback and immediately invokes it once with the view's current
 // session history, matching set_url_change_callback's convention.
 LADYBIRD_API void set_navigation_history_change_callback(
@@ -226,6 +280,23 @@ LADYBIRD_API void set_marked_text_from_input_method(int view_id,
                                                      const char *text);
 // Finalizes (commits in place) any current marked text.
 LADYBIRD_API void unmark_text_from_input_method(int view_id);
+// Commits text in place of a stretch of what is around the cursor: `start` is
+// where it begins as an offset from the cursor, or from where the marked text
+// begins if there is some, and `length` how long it is, both in UTF-16 units.
+LADYBIRD_API void commit_text_replacing(int view_id, const char *text,
+                                        int start, int length);
+// Moves the selection, to offsets from the cursor in UTF-16 units.
+LADYBIRD_API void set_selection_from_input_method(int view_id,
+                                                  int anchor_offset,
+                                                  int focus_offset);
+// What the engine says is around the cursor of the focused field, as JSON:
+// whether it takes text, the cursor and the selection's other end as offsets
+// into the field, and the text just before and after the cursor. It is current
+// as of the last InputCaretRectChangeCallback. The caller frees it.
+LADYBIRD_API char *get_input_method_state_json(int view_id);
+// Fills fields of the focused document, as a password manager chose to: a JSON
+// array of {"id": …, "value": …}, with the ids get_focused_field_json() gave.
+LADYBIRD_API void autofill_page_fields(int view_id, const char *fields_json);
 
 LADYBIRD_API void tick_ladybird();
 
