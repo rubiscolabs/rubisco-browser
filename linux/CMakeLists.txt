@@ -4,7 +4,7 @@ project(runner LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "Rubisco Browser")
+set(BINARY_NAME "rubisco_browser")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
 set(APPLICATION_ID "dev.rubiscolabs.browser")
@@ -73,7 +73,14 @@ set_target_properties(${BINARY_NAME}
 # dependencies loaded through system GTK (for example, libxml2 from Ladybird).
 target_link_options(${BINARY_NAME} PRIVATE "-Wl,--disable-new-dtags")
 
-# Find the specific libxml2 built by vcpkg for Ladybird to prevent system collision
+# Generated plugin build rules, which manage building the plugins and adding
+# them to the application.
+include(flutter/generated_plugins.cmake)
+
+# Find the specific libxml2 built by vcpkg for Ladybird to prevent system collision.
+# This must stay after the plugins are included: configuring the ladybird plugin
+# is what clones and builds Ladybird, so the library does not exist before then
+# on a fresh checkout.
 set(LADYBIRD_VCPKG_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/ladybird/third_party/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib")
 
 find_library(VCPKG_XML2_LIB
@@ -87,11 +94,6 @@ if(VCPKG_XML2_LIB)
 else()
   message(FATAL_ERROR "Could not find vcpkg libxml2 path natively at ${LADYBIRD_VCPKG_LIB_DIR}")
 endif()
-
-
-# Generated plugin build rules, which manage building the plugins and adding
-# them to the application.
-include(flutter/generated_plugins.cmake)
 
 
 # === Installation ===
