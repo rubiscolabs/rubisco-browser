@@ -602,6 +602,17 @@ class LadybirdBindings {
       _set_input_caret_rect_change_callbackPtr
           .asFunction<void Function(int, InputCaretRectChangeCallback)>();
 
+  void set_crash_state_callback(int view_id, CrashStateCallback callback) {
+    return _set_crash_state_callback(view_id, callback);
+  }
+
+  late final _set_crash_state_callbackPtr =
+      _lookup<
+        ffi.NativeFunction<ffi.Void Function(ffi.Int, CrashStateCallback)>
+      >('set_crash_state_callback');
+  late final _set_crash_state_callback = _set_crash_state_callbackPtr
+      .asFunction<void Function(int, CrashStateCallback)>();
+
   void set_fullscreen_change_callback(
     int view_id,
     FullscreenChangeCallback callback,
@@ -1469,6 +1480,20 @@ typedef TouchResultCallbackFunction =
     );
 typedef DartTouchResultCallbackFunction =
     void Function(int view_id, int pointer_id, int phase, bool claimed);
+typedef CrashStateCallback =
+    ffi.Pointer<ffi.NativeFunction<CrashStateCallbackFunction>>;
+typedef CrashStateCallbackFunction =
+    ffi.Void Function(
+      ffi.Int view_id,
+      ffi.Pointer<ffi.Char> crashed_url,
+      ffi.Bool exceeded_memory_limit,
+    );
+typedef DartCrashStateCallbackFunction =
+    void Function(
+      int view_id,
+      ffi.Pointer<ffi.Char> crashed_url,
+      bool exceeded_memory_limit,
+    );
 typedef FullscreenChangeCallback =
     ffi.Pointer<ffi.NativeFunction<FullscreenChangeCallbackFunction>>;
 typedef FullscreenChangeCallbackFunction =

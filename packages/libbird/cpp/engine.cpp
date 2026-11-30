@@ -745,6 +745,7 @@ public:
   bool m_closed_by_page = false;
   InputCaretRectChangeCallback m_input_caret_rect_change_callback = nullptr;
   FullscreenChangeCallback m_fullscreen_change_callback = nullptr;
+  CrashStateCallback m_crash_state_callback = nullptr;
   TouchResultCallback m_touch_result_callback = nullptr;
   NavigationHistoryChangeCallback m_navigation_history_change_callback =
       nullptr;
@@ -1734,6 +1735,11 @@ public:
       notify_loading_state(false);
     };
 
+    // What follows a crash: the engine has a new process ready, and says here
+    // that a crash screen belongs in the page's place, and later that it no
+    // longer does.
+    on_crash_overlay_state_change = [this](bool) { report_crash_state(); };
+
     // The engine funnels every load start/finish into this one signal, so it is
     // the only loading state FlutterBird has to follow.
     on_loading_state_change = [this](bool is_loading) {
@@ -1948,6 +1954,7 @@ public:
       m_close_view_callback = nullptr;
       m_input_caret_rect_change_callback = nullptr;
       m_fullscreen_change_callback = nullptr;
+      m_crash_state_callback = nullptr;
       m_navigation_history_change_callback = nullptr;
     }
     set_context_menu_request_callback(nullptr);
@@ -1956,6 +1963,21 @@ public:
     m_backend->frame_callback = nullptr;
     m_backend->frame_callback_context = nullptr;
     m_backend->resize_callback = nullptr;
+  }
+
+  void report_crash_state() {
+    CrashStateCallback callback = nullptr;
+    {
+      std::lock_guard lock(m_info_mutex);
+      callback = m_crash_state_callback;
+    }
+    if (!callback)
+      return;
+    char *crashed_url = nullptr;
+    if (crash_overlay_active())
+      crashed_url =
+          strdup(crash_overlay_failed_url().to_byte_string().characters());
+    callback(m_view_id, crashed_url, crash_overlay_is_for_memory_limit());
   }
 
   void notify_loading_state(bool is_loading) {
@@ -3985,6 +4007,18 @@ void set_close_view_callback(int view_id, CloseViewCallback callback) {
     if (callback && it->second->m_closed_by_page)
       callback(view_id);
   }
+}
+
+void set_crash_state_callback(int view_id, CrashStateCallback callback) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return;
+  {
+    std::lock_guard lock(it->second->m_info_mutex);
+    it->second->m_crash_state_callback = callback;
+  }
+  if (callback && it->second->crash_overlay_active())
+    it->second->report_crash_state();
 }
 
 void set_fullscreen_change_callback(int view_id,

@@ -4,6 +4,7 @@ import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart' show Theme;
 import 'package:rubisco_browser/features/browser/components/find/find_bar.dart';
 import 'package:rubisco_browser/features/devtools/browser_devtools.dart';
 import 'package:rubisco_browser/features/browser/state/find_in_page.dart';
@@ -52,6 +53,9 @@ class _BrowserWindowScreenState extends ConsumerState<BrowserWindowScreen> {
     // paint: hand libbird this tab's last presented frame to cover that, from
     // the same snapshots the swipe-back stack is built from.
     LadybirdView.lastFrameProvider = HistoryBitmapCache.instance.cloneLastFrame;
+    // The desktop interface has its own theme; the phone's is Material's.
+    LadybirdView.interfaceBrightnessProvider = (context) =>
+        BirdTheme.maybeOf(context)?.brightness ?? Theme.of(context).brightness;
   }
 
   @override

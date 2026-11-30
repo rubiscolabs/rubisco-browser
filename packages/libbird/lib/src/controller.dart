@@ -10,6 +10,7 @@ import 'package:ladybird/src/generated/engine_bindings.g.dart';
 import 'package:ladybird/src/models/context_menu.dart';
 import 'package:ladybird/src/models/context_menu_target.dart';
 import 'package:ladybird/src/models/download.dart';
+import 'package:ladybird/src/models/page_crash.dart';
 import 'package:ladybird/src/models/session_history.dart';
 import 'package:ladybird/src/models/settings.dart';
 import 'dart:ui' as ui;
@@ -126,6 +127,7 @@ class LadybirdController {
   _inputCaretRectChangeCallback;
   late final ffi.NativeCallable<ffi.Void Function(ffi.Int, ffi.Bool)>
   _fullscreenChangeCallback;
+  late final ffi.NativeCallable<CrashStateCallbackFunction> _crashStateCallback;
   late final ffi.NativeCallable<
     ffi.Void Function(ffi.Int, ffi.Int, ffi.Int, ffi.Bool)
   >
@@ -212,6 +214,10 @@ class LadybirdController {
   final ValueNotifier<String> titleNotifier = ValueNotifier("Tab");
   final ValueNotifier<dynamic> faviconNotifier = ValueNotifier(null);
   final ValueNotifier<bool> isLoadingNotifier = ValueNotifier(false);
+
+  /// Set while the page's process has crashed and the page is not back yet.
+  /// [reload] brings it back.
+  final ValueNotifier<PageCrash?> crashNotifier = ValueNotifier(null);
   final ValueNotifier<bool> canGoBackNotifier = ValueNotifier(false);
   final ValueNotifier<bool> canGoForwardNotifier = ValueNotifier(false);
   // Ladybird's own session history mirror for this tab -- the authoritative
@@ -429,6 +435,15 @@ class LadybirdController {
       _fullscreenChangeCallback.nativeFunction,
     );
 
+    _crashStateCallback =
+        ffi.NativeCallable<CrashStateCallbackFunction>.listener(
+          _onCrashStateChange,
+        );
+    _bindings.set_crash_state_callback(
+      _viewId,
+      _crashStateCallback.nativeFunction,
+    );
+
     _touchResultCallback =
         ffi.NativeCallable<
           ffi.Void Function(ffi.Int, ffi.Int, ffi.Int, ffi.Bool)
@@ -525,6 +540,22 @@ class LadybirdController {
   void _onCrossSiteNavigation(int viewId) {
     if (viewId != _viewId) return;
     onCrossSiteNavigation?.call();
+  }
+
+  void _onCrashStateChange(
+    int viewId,
+    ffi.Pointer<ffi.Char> crashedUrl,
+    bool exceededMemoryLimit,
+  ) {
+    if (crashedUrl == ffi.nullptr) {
+      crashNotifier.value = null;
+      return;
+    }
+    crashNotifier.value = PageCrash(
+      url: crashedUrl.cast<Utf8>().toDartString(),
+      exceededMemoryLimit: exceededMemoryLimit,
+    );
+    malloc.free(crashedUrl);
   }
 
   void _onLoadingStateChange(bool isLoading) {
@@ -1627,6 +1658,7 @@ class LadybirdController {
     _bindings.set_loading_state_change_callback(_viewId, ffi.nullptr);
     _bindings.set_input_caret_rect_change_callback(_viewId, ffi.nullptr);
     _bindings.set_fullscreen_change_callback(_viewId, ffi.nullptr);
+    _bindings.set_crash_state_callback(_viewId, ffi.nullptr);
     _bindings.set_navigation_history_change_callback(_viewId, ffi.nullptr);
     if (hasTouchInput) {
       _bindings.set_touch_result_callback(_viewId, ffi.nullptr);
@@ -1653,6 +1685,8 @@ class LadybirdController {
     _closeViewCallback.close();
     _inputCaretRectChangeCallback.close();
     _fullscreenChangeCallback.close();
+    _crashStateCallback.close();
+    crashNotifier.dispose();
     _touchResultCallback.close();
     _navigationHistoryChangeCallback.close();
 

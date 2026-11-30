@@ -10,6 +10,7 @@ import 'package:flutter/services.dart';
 import 'package:ladybird/ladybird.dart';
 
 import 'keys.dart';
+import 'page_crash_screen.dart';
 import 'page_field.dart';
 import 'touch_arbiter.dart';
 
@@ -38,6 +39,11 @@ class LadybirdView extends StatefulWidget {
   /// for focus in a window that does not have it would make that window the key
   /// one, so a view in a background window should not.
   final bool autofocus;
+
+  /// Whether the app's interface around a view is light or dark, for what the
+  /// view draws itself, such as its crash screen. The system's setting decides
+  /// where the app does not say.
+  static Brightness Function(BuildContext context)? interfaceBrightnessProvider;
 
   const LadybirdView({
     super.key,
@@ -1258,6 +1264,30 @@ class _LadybirdViewState extends State<LadybirdView>
 
   @override
   Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        _buildPage(context),
+        // Over the page and outside what takes its input, so that its button
+        // is not the page's to claim.
+        ValueListenableBuilder<PageCrash?>(
+          valueListenable: widget.controller.crashNotifier,
+          builder: (context, crash, _) {
+            if (crash == null) return const SizedBox.shrink();
+            return PageCrashScreen(
+              crash: crash,
+              brightness:
+                  LadybirdView.interfaceBrightnessProvider?.call(context) ??
+                  MediaQuery.platformBrightnessOf(context),
+              onReload: widget.controller.reload,
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPage(BuildContext context) {
     return SizedBox.expand(
       child: LayoutBuilder(
         builder: (context, constraints) {

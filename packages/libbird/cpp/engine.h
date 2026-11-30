@@ -146,6 +146,13 @@ typedef void (*InputCaretRectChangeCallback)(int view_id, bool has_rect, int x,
 // <video>'s native fullscreen control). The embedder should present its own
 // chrome accordingly (hide toolbars, go OS-fullscreen on desktop, etc).
 typedef void (*FullscreenChangeCallback)(int view_id, bool is_fullscreen);
+// Whether the view has a crash screen to show in place of a page whose process
+// crashed. While it has, `crashed_url` is that page's address, which the
+// receiver frees, and it is null once the page is back. The engine has already
+// given the tab a new process, which shows nothing until the tab is reloaded or
+// sent elsewhere.
+typedef void (*CrashStateCallback)(int view_id, char *crashed_url,
+                                   bool exceeded_memory_limit);
 // What the page made of a step of a touch sent with dispatch_touch_event():
 // `claimed` when it took the touch for its own use, so that the embedder must
 // not pan with it. `phase` is a LadybirdTouchPhase. Steps the engine merged into
@@ -187,6 +194,9 @@ set_input_caret_rect_change_callback(int view_id,
                                      InputCaretRectChangeCallback callback);
 LADYBIRD_API void
 set_fullscreen_change_callback(int view_id, FullscreenChangeCallback callback);
+// Calls the callback at once if the view's page has crashed already.
+LADYBIRD_API void set_crash_state_callback(int view_id,
+                                           CrashStateCallback callback);
 // Registers callback and immediately invokes it once with the view's current
 // session history, matching set_url_change_callback's convention.
 LADYBIRD_API void set_navigation_history_change_callback(
