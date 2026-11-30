@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:bird_core/bird_core.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -79,10 +80,11 @@ class TabDragController extends ChangeNotifier implements TabDragHost {
 
   /// Starts dragging a tab of [windowId]. The positions are in the window's
   /// coordinates: where the button went [down], where the [pointer] is now and
-  /// where the tab's top left corner is.
+  /// where the tab's top left corner is. [pointerId] is the pointer's.
   void start({
     required int windowId,
     required int tabId,
+    required int pointerId,
     required Offset down,
     required Offset pointer,
     required Offset tabTopLeft,
@@ -90,6 +92,11 @@ class TabDragController extends ChangeNotifier implements TabDragHost {
     if (_drag != null) return;
 
     final grab = down - tabTopLeft;
+    // Before the mouse is asked after, which this can be what makes possible.
+    final taken = _windows.beginTabDrag(
+      windowId,
+      ScreenPoint(pointer.dx, pointer.dy),
+    );
     final mouse = _windows.cursorPosition();
     final drag = TabDrag.begin(
       this,
@@ -97,7 +104,10 @@ class TabDragController extends ChangeNotifier implements TabDragHost {
       cursor: mouse ?? _onScreen(windowId, pointer),
       grab: ScreenPoint(grab.dx, grab.dy),
     );
-    if (drag == null) return;
+    if (drag == null) {
+      _windows.endTabDrag();
+      return;
+    }
 
     _drag = drag;
     _polledAt = null;
@@ -105,6 +115,10 @@ class TabDragController extends ChangeNotifier implements TabDragHost {
     if (mouse != null) {
       _poll = Timer.periodic(_pollInterval, (_) => _onPoll());
     }
+    // Flutter will not hear the button go up, so it is told to let go of the
+    // pointer. [pointerReleased] pays this no mind: the mouse is being asked
+    // after.
+    if (taken) GestureBinding.instance.cancelPointer(pointerId);
     drag.update(drag.cursor);
     _changed();
   }
@@ -130,7 +144,7 @@ class TabDragController extends ChangeNotifier implements TabDragHost {
     final drag = _drag;
     if (drag == null) return;
     if (!_windows.primaryButtonDown()) {
-      _end(cancel: false);
+      _end(cancel: _windows.tabDragCancelled);
       return;
     }
 
@@ -181,6 +195,8 @@ class TabDragController extends ChangeNotifier implements TabDragHost {
     _drag = null;
     _shown = null;
     cancel ? drag.cancel() : drag.finish();
+    // After, since finishing can still move windows.
+    _windows.endTabDrag();
     notifyListeners();
   }
 
@@ -233,7 +249,9 @@ class TabDragController extends ChangeNotifier implements TabDragHost {
 
   @override
   bool canTearOff(int windowId) =>
-      _windows.supportsMultipleWindows && !_windows.isFullscreen(windowId);
+      _windows.supportsMultipleWindows &&
+      _windows.canCarryWindows &&
+      !_windows.isFullscreen(windowId);
 
   @override
   ScreenRect? windowFrame(int windowId) => _windows.frameOf(windowId);

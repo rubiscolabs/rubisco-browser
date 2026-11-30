@@ -19,7 +19,7 @@ enum BirdGlyph {
   back, forward, home, star, starFilled, lock, lockOff, extension, download,
   menu, sidebar, tabs, pin, pinFilled, location, microphone, bell, shield,
   pictureInPicture, openExternal, update, help, computer, fullscreenExit,
-  chevronUpDown, minus,
+  chevronUpDown, minus, windowMaximize, windowRestore,
 }
 
 class BirdIcon extends StatelessWidget {
@@ -497,6 +497,12 @@ class _GlyphPainter extends CustomPainter {
         poly([5, 10, 8, 13, 11, 10]);
       case BirdGlyph.minus:
         line(3, 8, 13, 8);
+      case BirdGlyph.windowMaximize:
+        rect(3.5, 3.5, 12.5, 12.5);
+      case BirdGlyph.windowRestore:
+        rect(3, 5.5, 10.5, 13);
+        // What shows of the window behind.
+        poly([5.5, 5.5, 5.5, 3, 13, 3, 13, 10.5, 10.5, 10.5]);
     }
     canvas.restore();
   }

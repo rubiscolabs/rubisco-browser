@@ -36,6 +36,10 @@ void LinuxViewBackend::on_hardware_frame_ready(int width, int height) {
     size_changed = (width != m_width || height != m_height);
     m_width = width;
     m_height = height;
+    // Readers take the size from above, so a bitmap of another size from an
+    // earlier frame must not stay behind.
+    if (m_bitmap && (m_bitmap->width() != width || m_bitmap->height() != height))
+      m_bitmap = nullptr;
     ++m_frame_generation;
   }
   // Fire callbacks outside the bitmap lock to prevent re-entrance deadlocks.

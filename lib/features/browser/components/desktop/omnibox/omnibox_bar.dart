@@ -68,7 +68,15 @@ class _OmniboxTabState {
 class BrowserOmniboxBar extends ConsumerStatefulWidget {
   final LadybirdController currentTabController;
 
-  const BrowserOmniboxBar({required this.currentTabController, super.key});
+  /// What ends the top row, such as the window's buttons where this bar is the
+  /// top of the window.
+  final Widget? trailing;
+
+  const BrowserOmniboxBar({
+    required this.currentTabController,
+    this.trailing,
+    super.key,
+  });
 
   @override
   ConsumerState<BrowserOmniboxBar> createState() => _BrowserOmniboxBarState();
@@ -760,6 +768,7 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
                     );
                   },
                 ),
+                ?widget.trailing,
               ],
             ),
             if (bookmarks.isNotEmpty) ...[

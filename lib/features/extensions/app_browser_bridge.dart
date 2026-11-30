@@ -192,13 +192,14 @@ class AppBrowserBridge extends BrowserBridge {
 
   BrowserWindowInfo _describeWindow(BrowserWindowModel window) {
     final frame = _system.frameOf(window.id);
+    final placed = _system.knowsWindowPositions;
     return BrowserWindowInfo(
       id: window.id,
       type: window.isPopup ? 'popup' : 'normal',
       focused: window.id == _session.lastFocused()?.id,
       state: _system.isFullscreen(window.id) ? 'fullscreen' : 'normal',
-      left: frame?.left.round() ?? 0,
-      top: frame?.top.round() ?? 0,
+      left: placed ? frame?.left.round() ?? 0 : 0,
+      top: placed ? frame?.top.round() ?? 0 : 0,
       width: frame?.width.round() ?? 1280,
       height: frame?.height.round() ?? 800,
     );

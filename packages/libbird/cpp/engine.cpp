@@ -2067,12 +2067,17 @@ public:
 #ifndef __APPLE__
 #ifdef USE_VULKAN_DMABUF_IMAGES
       auto *linux_backend = static_cast<LinuxViewBackend *>(m_backend.get());
-      if (auto const *dmabuf = shared_image_buffer->linux_dmabuf_handle()) {
+      // The plugin imports a single plane at the start of a single object, so
+      // any other layout is left to the bitmap path.
+      auto const *dmabuf = shared_image_buffer->linux_dmabuf_handle();
+      if (dmabuf && dmabuf->objects.size() == 1 && dmabuf->planes.size() == 1 &&
+          dmabuf->planes.first().offset == 0) {
+        // Shared image buffers always have premultiplied alpha.
         linux_backend->set_linux_dmabuf_frame(
-            dmabuf->file.fd(), dmabuf->size.width(), dmabuf->size.height(),
-            static_cast<int>(dmabuf->pitch), dmabuf->drm_format,
-            dmabuf->modifier,
-            dmabuf->alpha_type == Gfx::AlphaType::Premultiplied);
+            dmabuf->objects.first().fd(), dmabuf->size.width(),
+            dmabuf->size.height(),
+            static_cast<int>(dmabuf->planes.first().pitch), dmabuf->drm_format,
+            dmabuf->modifier, true);
       } else {
         linux_backend->clear_linux_dmabuf_frame();
       }
@@ -2103,8 +2108,14 @@ public:
       }
 #endif
 
-      auto bitmap =
-          AK::RefPtr<Gfx::Bitmap const>(shared_image_buffer->bitmap());
+      auto bitmap = AK::RefPtr<Gfx::Bitmap const>(
+          shared_image_buffer->bitmap_if_present());
+      if (!bitmap) {
+        // A buffer in a tiled layout can only be read by the GPU.
+        m_backend->on_hardware_frame_ready(frame->size.width(),
+                                           frame->size.height());
+        return;
+      }
       m_backend->on_bitmap_ready(bitmap);
 #ifdef __APPLE__
       if (m_last_mac_frame_source != MacFrameSource::BitmapFallback) {
@@ -3341,7 +3352,7 @@ void init_ladybird() {
     // Use share/Lagom in the bundle as resource root
     auto resource_root =
         LexicalPath::join(app_dir, "share"sv, "Lagom"sv).string();
-    Web::s_ladybird_resource_root = resource_root;
+    WebView::s_ladybird_resource_root = resource_root;
     Core::ResourceImplementation::install(
         make<Core::ResourceImplementationFile>(
             MUST(String::from_byte_string(resource_root))));

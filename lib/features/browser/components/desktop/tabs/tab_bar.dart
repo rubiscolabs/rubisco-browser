@@ -12,6 +12,7 @@ import 'package:rubisco_browser/features/browser/components/desktop/tabs/tab_str
 import 'package:rubisco_browser/features/browser/state/tab_actions.dart';
 import 'package:rubisco_browser/features/browser/state/tab_layout_mode.dart';
 import 'package:rubisco_browser/features/windows/tab_drag_controller.dart';
+import 'package:rubisco_browser/features/windows/window_controls.dart';
 import 'package:rubisco_browser/features/windows/window_drag_area.dart';
 import 'package:rubisco_browser/features/windows/window_scope.dart';
 
@@ -255,6 +256,7 @@ class _BrowserTabBarState extends ConsumerState<BrowserTabBar> {
                   },
                 ),
               ),
+              const WindowControls(),
             ],
           ),
         ),

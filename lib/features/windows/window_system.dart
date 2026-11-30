@@ -1,16 +1,19 @@
 import 'package:bird_core/bird_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 /// What the browser needs from the windows it is shown in.
 ///
-/// macOS gives every browser window a window of its own (see
-/// `macos/mac_window_system.dart`). Other desktops have the one window they
-/// always had, and a phone has no windows to speak of. Everything above this
-/// works the same on all three, and asks [supportsMultipleWindows] before
-/// offering what only the first can do.
+/// macOS and Linux give every browser window a window of its own (see
+/// `macos/mac_window_system.dart` and `linux/linux_window_system.dart`). Other
+/// desktops, and a build without Flutter's windowing feature, have the one
+/// window they always had, and a phone has no windows to speak of. Everything
+/// above this works the same on all of them, and asks
+/// [supportsMultipleWindows] before offering what only the first can do.
 ///
 /// Coordinates are those of `package:bird_window`: global, in logical points,
-/// y down.
+/// y down. Linux on Wayland has no such thing, and makes them up (see
+/// `linux/linux_window_system.dart`).
 abstract class WindowSystem {
   bool get supportsMultipleWindows;
 
@@ -35,6 +38,17 @@ abstract class WindowSystem {
   /// What double clicking a title bar does.
   void toggleMaximize(int windowId) {}
 
+  /// Whether the app has to draw the buttons that minimize, maximize and close
+  /// its windows, because the platform draws none.
+  bool get drawsWindowControls => false;
+
+  void minimize(int windowId) {}
+
+  bool isMaximized(int windowId) => false;
+
+  /// Changes when [isMaximized] might, where [drawsWindowControls].
+  Listenable? windowStateOf(int windowId) => null;
+
   bool isFullscreen(int windowId) => false;
 
   /// Asks for a window to go into or out of full screen. It takes a while:
@@ -49,6 +63,10 @@ abstract class WindowSystem {
   ) => () {};
 
   // ------------------------------------------------------------ where windows are
+
+  /// Whether where [frameOf] says a window is, is where it is on screen, and
+  /// not only something the app can tell its own windows apart by.
+  bool get knowsWindowPositions => true;
 
   ScreenRect? frameOf(int windowId) => null;
 
@@ -78,6 +96,25 @@ abstract class WindowSystem {
   /// Whether the primary mouse button is down. Only asked where
   /// [cursorPosition] answers.
   bool primaryButtonDown() => false;
+
+  // ------------------------------------------------------------ tab drags
+
+  /// A tab of [windowId] is starting to be dragged, with the mouse button down
+  /// at [pointer] in what Flutter draws there. A system that can only follow the
+  /// mouse by taking it over does so here, and answers true: Flutter then hears
+  /// no more of it, and [cursorPosition] says where it is.
+  bool beginTabDrag(int windowId, ScreenPoint pointer) => false;
+
+  /// The tab drag is over, however it ended.
+  void endTabDrag() {}
+
+  /// Whether the system called the drag off, as on Escape, rather than the
+  /// button being let go. Asked once [primaryButtonDown] says it is not down.
+  bool get tabDragCancelled => false;
+
+  /// Whether a window can be made to follow the mouse in the drag that is on,
+  /// without which a tab cannot be pulled out of its window.
+  bool get canCarryWindows => true;
 }
 
 /// A phone, where the app is the screen.

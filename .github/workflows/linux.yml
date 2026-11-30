@@ -62,7 +62,8 @@ jobs:
             libxcb-icccm4-dev lld-22 llvm-22 nasm ninja-build patchelf pkg-config \
             python3 python3-venv qt6-base-dev qt6-positioning-dev \
             qt6-tools-dev-tools tar unzip xz-utils zip \
-            libepoxy-dev libgtk-3-dev liblzma-dev
+            libepoxy-dev libgtk-3-dev liblzma-dev \
+            libwayland-dev wayland-protocols
           # Flutter compiles Linux apps, and so libbird, with whatever `clang` is.
           for tool in clang clang++ ld.lld; do
             sudo update-alternatives --install "/usr/bin/$tool" "$tool" "/usr/bin/$tool-22" 100
@@ -74,11 +75,13 @@ jobs:
           sudo update-alternatives --set c++ /usr/bin/clang++-22
           clang --version | grep 'version 22'
 
+      # The browser's windows use Flutter's windowing API, which only the master
+      # channel has. Without it, the app builds with a single window. The API is
+      # experimental and changes, so the revision is pinned.
       - uses: subosito/flutter-action@v2
         with:
-          # The version the Android workflow uses.
-          flutter-version: 3.50.0
-          channel: stable
+          flutter-version: 2bad48cd01897ad3cec62ba19dcb72944e3aa50e
+          channel: master
           cache: true
 
       # libbird's native-assets hook and CMake build both clone the pinned
