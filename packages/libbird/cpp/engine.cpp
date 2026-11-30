@@ -1446,7 +1446,7 @@ public:
   // As above, a search can be asked for while there is no page to hear it.
   void find_text(Utf16String const &query) {
     if (auto shown = traversable().display_page(); shown && shown->is_open())
-      shown->async_find_in_page(query, CaseSensitivity::CaseInsensitive, true);
+      shown->async_find_in_page(query, CaseSensitivity::CaseInsensitive);
   }
   void find_adjacent_match(bool forwards) {
     if (auto shown = traversable().display_page(); shown && shown->is_open()) {
