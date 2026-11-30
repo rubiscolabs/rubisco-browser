@@ -34,6 +34,9 @@ class LinuxBrowserWindow {
   /// Whether the window is to be seen through, kept alive but out of sight.
   final ValueNotifier<bool> parked = ValueNotifier(false);
 
+  /// Whether it is parked by being hidden instead.
+  bool _hidden = false;
+
   late final VoidCallback _listener;
   bool _active = false;
   bool _fullscreen = false;
@@ -395,19 +398,33 @@ class LinuxWindowSystem extends WindowSystem with ChangeNotifier {
     _tabDrag.attach(window.handle, hold.x.round(), hold.y.round());
   }
 
-  /// A window cannot be hidden here: that would end a drag that started in it.
-  /// It is made see-through instead. The mouse needs no keeping off it, as the
-  /// compositor looks past a window it is carrying.
+  /// A parked window is hidden, which takes it off the screen at once. The one
+  /// a tab drag started from cannot be, as that would end the drag: it stays
+  /// where it is and is made see-through. The mouse needs no keeping off it, as
+  /// the compositor looks past a window it is carrying.
   @override
   void setParked(int windowId, bool parked) {
     final window = _window(windowId);
-    if (window == null || window.parked.value == parked) return;
+    if (window == null) return;
+    if (parked == (window._hidden || window.parked.value)) return;
+
+    if (window._hidden) {
+      window._hidden = false;
+      _tabDrag.show(window.handle);
+      return;
+    }
+    if (parked && _tabDrag.hide(window.handle)) {
+      window._hidden = true;
+      return;
+    }
+
     final linux = window.controller as WindowControllerLinux;
     linux.setAppPaintable(parked);
     linux.setBackgroundColor(
       parked ? const Color(0x00000000) : const Color(0xFF000000),
     );
     window.parked.value = parked;
+    if (parked) _tabDrag.seeThrough(window.handle);
   }
 
   @override

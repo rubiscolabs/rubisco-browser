@@ -16,6 +16,9 @@
 // lib/features/windows/linux/linux_tab_drag.dart. They have to be called on
 // GTK's thread, which is the one Flutter runs Dart on. A window is a
 // GtkWindow*.
+//
+// With RUBISCO_TAB_DRAG_LOG set in the environment, it prints what it asks for
+// and what the compositor says, for finding out why a drag went wrong.
 
 #define RUBISCO_EXPORT \
   extern "C" __attribute__((visibility("default"))) __attribute__((used))
@@ -60,5 +63,17 @@ RUBISCO_EXPORT void rubisco_tab_drag_attach(void *window, int32_t x_offset,
                                             int32_t y_offset);
 
 RUBISCO_EXPORT void rubisco_tab_drag_state(RubiscoTabDragState *state);
+
+// Takes [window] off the screen by hiding it, which also stops it following the
+// mouse. Says no, and leaves it be, for the window the drag that is on started
+// from, which has to stay.
+RUBISCO_EXPORT bool rubisco_tab_drag_hide(void *window);
+
+// Shows a window that was hidden. It follows the mouse again once asked to.
+RUBISCO_EXPORT void rubisco_tab_drag_show(void *window);
+
+// Lets what is behind [window] show through where it draws nothing, which it has
+// to have been set to do already.
+RUBISCO_EXPORT void rubisco_tab_drag_see_through(void *window);
 
 #endif  // RUNNER_TAB_DRAG_H_

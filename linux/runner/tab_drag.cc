@@ -10,6 +10,7 @@
 #include <unistd.h>
 #include <wayland-client.h>
 
+#include <cstdarg>
 #include <cstring>
 
 #include "xdg-toplevel-drag-v1-client-protocol.h"
@@ -17,11 +18,16 @@
 // What this relies on in Mutter, GNOME's compositor, which shaped how it is
 // written:
 //
-// - Of an app's wl_data_device objects, one hears about a drag, and a new one
-//   takes the place of an older one unless the app has the keyboard, in which
-//   case both stay. So one is made for the length of a drag, only while a window
-//   of the app has the keyboard: GTK's keeps the clipboard, and this one gets
-//   the drag. Made without the keyboard, it would cut GTK's off for good.
+// - A second wl_data_device takes the place of an app's first one unless the
+//   app has the keyboard, in which case both stay. So one is made for the length
+//   of a drag, only while a window of the app has the keyboard. Made without it,
+//   it would cut GTK's off for good, clipboard and all.
+// - Each time the drag comes over another window, it is told to whichever of the
+//   two is first in the compositor's list. As the drag starts, that is this one.
+//   The drag then takes the keyboard away, which puts GTK's first: this one
+//   hears of leaving the window it is over, and GTK's hears of every window
+//   after that. So every window is also a GTK drop target, and both are
+//   listened to.
 // - The drag ends if the surface it started from goes, and hiding a GTK window
 //   destroys its surface. So the window a drag started from is never hidden
 //   during it. (A window docked in another is made see-through instead.)
@@ -38,6 +44,10 @@ const char kMimeType[] = "application/x-rubisco-tab";
 // request it does not accept, without saying so.
 const guint kStartTimeoutMs = 1000;
 const char kWatchedKey[] = "rubisco-tab-drag";
+// On a window that was hidden, until it is asked to be shown.
+const char kHiddenKey[] = "rubisco-tab-drag-hidden";
+// On a window's view that has been made a GTK drop target.
+const char kDropTargetKey[] = "rubisco-tab-drag-target";
 
 typedef struct xdg_toplevel *(*GetXdgToplevel)(GdkWindow *);
 
@@ -96,6 +106,28 @@ Wayland wayland;
 Press press;
 Drag drag;
 
+void log_line(const char *format, ...) G_GNUC_PRINTF(1, 2);
+
+void log_line(const char *format, ...) {
+  static bool const enabled = g_getenv("RUBISCO_TAB_DRAG_LOG") != nullptr;
+  if (!enabled) return;
+  va_list args;
+  va_start(args, format);
+  g_autofree gchar *message = g_strdup_vprintf(format, args);
+  va_end(args);
+  g_printerr("[tab-drag %.3f] %s\n", g_get_monotonic_time() / 1000000.0,
+             message);
+}
+
+// What a window is to the drag, for the log.
+const char *role_of(GtkWindow *window) {
+  if (window == nullptr) return "none";
+  if (window == drag.origin && window == drag.attached) return "origin+carried";
+  if (window == drag.origin) return "origin";
+  if (window == drag.attached) return "carried";
+  return "other";
+}
+
 void remove_source(guint *id) {
   if (*id != 0) g_source_remove(*id);
   *id = 0;
@@ -143,6 +175,9 @@ gboolean on_clean_up(gpointer) {
 
 void end_drag(RubiscoTabDragPhase phase) {
   if (drag.phase != kRubiscoTabDragDragging) return;
+  log_line("over: %s (begun=%d, source told=%d)",
+           phase == kRubiscoTabDragReleased ? "released" : "cancelled",
+           drag.begun, drag.source_done);
   drag.phase = phase;
   drag.hover = nullptr;
   drag.pending = nullptr;
@@ -154,6 +189,20 @@ gboolean on_start_timeout(gpointer) {
   drag.start_timeout = 0;
   if (!drag.begun) end_drag(kRubiscoTabDragCancelled);
   return G_SOURCE_REMOVE;
+}
+
+// Now and then, as there is a lot of it. Positions outside the window's size
+// would mean the compositor is not looking for what else is under the mouse.
+void log_motion(const char *heard_by) {
+  static gint64 last_logged = 0;
+  gint64 const now = g_get_monotonic_time();
+  if (now - last_logged <= 250000 || drag.hover == nullptr) return;
+  last_logged = now;
+  gint width = 0;
+  gint height = 0;
+  gtk_window_get_size(drag.hover, &width, &height);
+  log_line("motion in %p (%s)%s: %.0f,%.0f of %dx%d", drag.hover,
+           role_of(drag.hover), heard_by, drag.x, drag.y, width, height);
 }
 
 // ---------------------------------------------------------------- windows
@@ -209,6 +258,7 @@ void attach_pending() {
     // Hiding is what detaches, and would end the drag if the window is the one
     // it started from. Then the new window stays where it appears.
     if (drag.attached == drag.origin) {
+      log_line("cannot carry %p: the origin is carried", window);
       drag.pending = nullptr;
       return;
     }
@@ -220,14 +270,32 @@ void attach_pending() {
 
   drag.pending = nullptr;
   drag.attached = window;
+  log_line("carrying %p (%s), held at %d,%d", window, role_of(window),
+           drag.x_offset, drag.y_offset);
   xdg_toplevel_drag_v1_attach(drag.toplevel_drag, toplevel, drag.x_offset,
                               drag.y_offset);
   wl_display_flush(wayland.display);
 }
 
+// Hides [address] again if it is still to be hidden.
+gboolean hide_again(gpointer address) {
+  GtkWindow *window = find_window(address);
+  if (window != nullptr &&
+      g_object_get_data(G_OBJECT(window), kHiddenKey) != nullptr) {
+    gtk_widget_hide(GTK_WIDGET(window));
+  }
+  return G_SOURCE_REMOVE;
+}
+
 // Runs once GTK has put the window on screen: it has its xdg_toplevel by then,
 // and has not drawn into it yet.
 void on_window_map(GtkWidget *widget, gpointer) {
+  // A new window shows itself when it first draws, which can be after it has
+  // already been hidden. Not hidden from inside the showing of it.
+  if (g_object_get_data(G_OBJECT(widget), kHiddenKey) != nullptr) {
+    g_idle_add(hide_again, widget);
+    return;
+  }
   if (GTK_WINDOW(widget) == drag.pending) attach_pending();
 }
 
@@ -248,7 +316,82 @@ void on_window_destroy(GtkWidget *widget, gpointer) {
   }
 }
 
+// ---------------------------------------------------------------- through GTK
+
+// What GTK hears of the drag, which to it is like one from another app. See the
+// note at the top.
+
+bool is_tab(GtkWidget *view, GdkDragContext *context) {
+  GdkAtom target = gtk_drag_dest_find_target(view, context, nullptr);
+  return target != GDK_NONE && target == gdk_atom_intern(kMimeType, FALSE);
+}
+
+gboolean on_target_motion(GtkWidget *view, GdkDragContext *context, gint x,
+                          gint y, guint time, gpointer) {
+  if (!is_tab(view, context)) return FALSE;
+  gdk_drag_status(context, GDK_ACTION_MOVE, time);
+  if (drag.phase != kRubiscoTabDragDragging) return TRUE;
+
+  GtkWindow *window = GTK_WINDOW(gtk_widget_get_toplevel(view));
+  if (drag.hover != window) {
+    log_line("enter window %p (%s), heard by GTK", window, role_of(window));
+  }
+  drag.begun = true;
+  remove_source(&drag.start_timeout);
+  drag.hover = window;
+  // In the view's coordinates, which are Flutter's.
+  drag.x = x;
+  drag.y = y;
+  log_motion(", heard by GTK");
+  return TRUE;
+}
+
+// Also comes just before a drop, by which time the drag is over.
+void on_target_leave(GtkWidget *view, GdkDragContext *context, guint,
+                     gpointer) {
+  if (!is_tab(view, context) || drag.phase != kRubiscoTabDragDragging) return;
+  GtkWindow *window = GTK_WINDOW(gtk_widget_get_toplevel(view));
+  if (drag.hover != window) return;
+  log_line("leave window %p (%s), heard by GTK", window, role_of(window));
+  drag.hover = nullptr;
+}
+
+gboolean on_target_drop(GtkWidget *view, GdkDragContext *context, gint, gint,
+                        guint time, gpointer) {
+  if (!is_tab(view, context)) return FALSE;
+  // There is nothing to take, and the source hears that the button was let go
+  // without being told this succeeded.
+  gtk_drag_finish(context, FALSE, FALSE, time);
+  return TRUE;
+}
+
+void make_drop_target(GtkWindow *window) {
+  GtkWidget *view = gtk_bin_get_child(GTK_BIN(window));
+  if (view == nullptr ||
+      g_object_get_data(G_OBJECT(view), kDropTargetKey) != nullptr) {
+    return;
+  }
+  g_object_set_data(G_OBJECT(view), kDropTargetKey, window);
+  GtkTargetEntry target = {const_cast<gchar *>(kMimeType), 0, 0};
+  gtk_drag_dest_set(view, static_cast<GtkDestDefaults>(0), &target, 1,
+                    GDK_ACTION_MOVE);
+  g_signal_connect(view, "drag-motion", G_CALLBACK(on_target_motion), nullptr);
+  g_signal_connect(view, "drag-leave", G_CALLBACK(on_target_leave), nullptr);
+  g_signal_connect(view, "drag-drop", G_CALLBACK(on_target_drop), nullptr);
+}
+
+// Every window that is there. One made later is seen to as it is first dealt
+// with.
+void make_drop_targets() {
+  GList *windows = gtk_window_list_toplevels();
+  for (GList *item = windows; item != nullptr; item = item->next) {
+    make_drop_target(GTK_WINDOW(item->data));
+  }
+  g_list_free(windows);
+}
+
 void watch_window(GtkWindow *window) {
+  make_drop_target(window);
   if (g_object_get_data(G_OBJECT(window), kWatchedKey) != nullptr) return;
   g_object_set_data(G_OBJECT(window), kWatchedKey, window);
   g_signal_connect_after(window, "map", G_CALLBACK(on_window_map), nullptr);
@@ -318,6 +461,9 @@ void on_enter(void *, wl_data_device *device, uint32_t serial,
   }
 
   drag.hover = window_of_surface(surface);
+  log_line("enter surface %p: window %p (%s)%s", surface, drag.hover,
+           role_of(drag.hover),
+           drag.hover == nullptr ? ", a surface that is no window's" : "");
   drag.hover_inset_x = 0;
   drag.hover_inset_y = 0;
   if (drag.hover != nullptr) {
@@ -334,6 +480,7 @@ void on_enter(void *, wl_data_device *device, uint32_t serial,
 
 void on_leave(void *, wl_data_device *device) {
   if (!is_current(device)) return;
+  log_line("leave window %p (%s)", drag.hover, role_of(drag.hover));
   drag.hover = nullptr;
   if (drag.offer != nullptr) wl_data_offer_destroy(drag.offer);
   drag.offer = nullptr;
@@ -344,6 +491,7 @@ void on_motion(void *, wl_data_device *device, uint32_t, wl_fixed_t x,
   if (!is_current(device)) return;
   drag.x = wl_fixed_to_double(x) - drag.hover_inset_x;
   drag.y = wl_fixed_to_double(y) - drag.hover_inset_y;
+  log_motion("");
 }
 
 // The source hears that the button was let go, which is what counts. There is
@@ -365,6 +513,7 @@ void on_send(void *, wl_data_source *, const char *, int32_t fd) { close(fd); }
 
 void on_cancelled(void *, wl_data_source *source) {
   if (source != drag.source) return;
+  log_line("source: cancelled");
   drag.source_done = true;
   // Does nothing if the button was let go first.
   end_drag(kRubiscoTabDragCancelled);
@@ -372,6 +521,7 @@ void on_cancelled(void *, wl_data_source *source) {
 
 void on_drop_performed(void *, wl_data_source *source) {
   if (source != drag.source) return;
+  log_line("source: dropped");
   drag.source_done = true;
   end_drag(kRubiscoTabDragReleased);
 }
@@ -466,21 +616,33 @@ bool rubisco_tab_drag_initialize() {
 }
 
 bool rubisco_tab_drag_start(void *address) {
-  if (!wayland.ready || drag.phase == kRubiscoTabDragDragging) return false;
+  if (!wayland.ready || drag.phase == kRubiscoTabDragDragging) {
+    log_line("not started: ready=%d, one is on=%d", wayland.ready,
+             drag.phase == kRubiscoTabDragDragging);
+    return false;
+  }
   // The last drag's leftovers, if they are still waiting to go.
   if (drag.cleanup_idle != 0) clean_up();
 
   GtkWindow *origin = find_window(address);
   // See the note at the top about the keyboard.
   if (origin == nullptr || !gtk_window_is_active(origin) || !press.down) {
+    log_line("not started in %p: found=%d, has the keyboard=%d, button down=%d",
+             address, origin != nullptr,
+             origin != nullptr && gtk_window_is_active(origin), press.down);
     return false;
   }
   wl_surface *surface = surface_of(origin);
-  if (surface == nullptr || surface != press.focus) return false;
+  if (surface == nullptr || surface != press.focus) {
+    log_line("not started in %p: the pointer is on surface %p, not its %p",
+             address, press.focus, surface);
+    return false;
+  }
 
   drag = Drag();
   drag.phase = kRubiscoTabDragDragging;
   drag.origin = origin;
+  make_drop_targets();
   watch_window(origin);
 
   drag.device = wl_data_device_manager_get_data_device(
@@ -500,6 +662,7 @@ bool rubisco_tab_drag_start(void *address) {
   wl_data_device_start_drag(drag.device, drag.source, surface, drag.icon,
                             press.serial);
 
+  log_line("asked to start from %p, serial %u", origin, press.serial);
   drag.start_timeout = g_timeout_add(kStartTimeoutMs, on_start_timeout, nullptr);
   wl_display_flush(wayland.display);
   return true;
@@ -526,6 +689,43 @@ void rubisco_tab_drag_state(RubiscoTabDragState *state) {
   state->y = drag.y;
 }
 
+bool rubisco_tab_drag_hide(void *address) {
+  GtkWindow *window = find_window(address);
+  if (window == nullptr) return false;
+  if (drag.phase == kRubiscoTabDragDragging && window == drag.origin) {
+    log_line("not hiding %p: the drag started from it", window);
+    return false;
+  }
+  log_line("hiding %p (%s)", window, role_of(window));
+  watch_window(window);
+  if (window == drag.pending) drag.pending = nullptr;
+  g_object_set_data(G_OBJECT(window), kHiddenKey, window);
+  // Its unmapping is what says it is no longer carried.
+  gtk_widget_hide(GTK_WIDGET(window));
+  return true;
+}
+
+void rubisco_tab_drag_show(void *address) {
+  GtkWindow *window = find_window(address);
+  if (window == nullptr) return;
+  log_line("showing %p", window);
+  g_object_set_data(G_OBJECT(window), kHiddenKey, nullptr);
+  gtk_widget_show(GTK_WIDGET(window));
+}
+
+void rubisco_tab_drag_see_through(void *address) {
+  GtkWindow *window = find_window(address);
+  if (window == nullptr) return;
+  GdkWindow *gdk_window = gtk_widget_get_window(GTK_WIDGET(window));
+  if (gdk_window == nullptr) return;
+  log_line("making %p see-through", window);
+  // GTK may have told the compositor that the window is solid, which it does
+  // not take back when the window is set to be painted by the app. Solid, what
+  // is behind it is not drawn.
+  gdk_window_set_opaque_region(gdk_window, nullptr);
+  gtk_widget_queue_draw(GTK_WIDGET(window));
+}
+
 #else  // GDK_WINDOWING_WAYLAND
 
 bool rubisco_tab_drag_initialize() { return false; }
@@ -537,5 +737,11 @@ void rubisco_tab_drag_attach(void *, int32_t, int32_t) {}
 void rubisco_tab_drag_state(RubiscoTabDragState *state) {
   *state = RubiscoTabDragState();
 }
+
+bool rubisco_tab_drag_hide(void *) { return false; }
+
+void rubisco_tab_drag_show(void *) {}
+
+void rubisco_tab_drag_see_through(void *) {}
 
 #endif  // GDK_WINDOWING_WAYLAND
