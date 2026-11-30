@@ -1,0 +1,178 @@
+name: Linux App
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: Flutter build mode
+        type: choice
+        options: [release, debug]
+        default: release
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  LADYBIRD_DIR: packages/libbird/third_party/ladybird
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 3G
+  # The app has to run on CPUs other than the runner's. Without this Ladybird
+  # builds for whatever it is run on (-march=native, -Ctarget-cpu=native).
+  LADYBIRD_BASELINE_CPU_TARGET: 'ON'
+  BUILD_MODE: ${{ inputs.build_mode || 'release' }}
+
+jobs:
+  app:
+    # Ladybird needs Qt 6.10 or newer to configure, which 26.04 is the first
+    # Ubuntu to have. It also sets the oldest system the app runs on.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    permissions:
+      contents: write # needed to attach the app to a release on tag builds
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # The Ladybird engine build (vcpkg + ffmpeg + skia + ...) needs far more
+      # than the ~14GB free on a stock runner.
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
+
+      # What Ladybird's own CI installs (Meta/Docker/ci), what Flutter needs for
+      # a Linux app (GTK, lzma), and patchelf for packaging.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf autoconf-archive automake build-essential ccache clang-22 \
+            cmake curl dpkg-dev file fonts-liberation2 git glslang-tools \
+            libclang-rt-22-dev libdrm-dev libegl1-mesa-dev libgl1-mesa-dev \
+            libncurses-dev libpulse-dev libstdc++-16-dev libtool libwayland-dev \
+            libxcb-icccm4-dev lld-22 llvm-22 nasm ninja-build patchelf pkg-config \
+            python3 python3-venv qt6-base-dev qt6-positioning-dev \
+            qt6-tools-dev-tools tar unzip xz-utils zip \
+            libepoxy-dev libgtk-3-dev liblzma-dev
+          # Flutter compiles Linux apps, and so libbird, with whatever `clang` is.
+          for tool in clang clang++ ld.lld; do
+            sudo update-alternatives --install "/usr/bin/$tool" "$tool" "/usr/bin/$tool-22" 100
+            sudo update-alternatives --set "$tool" "/usr/bin/$tool-22"
+          done
+          sudo update-alternatives --install /usr/bin/cc cc /usr/bin/clang-22 100
+          sudo update-alternatives --install /usr/bin/c++ c++ /usr/bin/clang++-22 100
+          sudo update-alternatives --set cc /usr/bin/clang-22
+          sudo update-alternatives --set c++ /usr/bin/clang++-22
+          clang --version | grep 'version 22'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          # The version the Android workflow uses.
+          flutter-version: 3.50.0
+          channel: stable
+          cache: true
+
+      # libbird's native-assets hook and CMake build both clone the pinned
+      # Ladybird checkout on demand. Do it up front so the Rust toolchain and
+      # vcpkg can be prepared from it, and before restoring caches: one goes
+      # inside the checkout, which can only be cloned into while it is empty.
+      - name: Fetch Ladybird source
+        run: bash packages/libbird/tool/ensure_ladybird_source.sh
+
+      - name: Install Rust toolchain pinned by Ladybird
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: |
+          CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup default "$CHANNEL"
+          cargo --version
+
+      - name: Restore caches
+        uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            .ccache
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: linux-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
+          restore-keys: |
+            linux-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
+            linux-
+
+      - name: Bootstrap vcpkg
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: ./Meta/ladybird.py vcpkg --preset Release
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      # CMake drives the native build: configuring the ladybird plugin builds
+      # Ladybird, and the engine builds along with the app.
+      - name: Build Linux app
+        run: flutter build linux --${{ env.BUILD_MODE }} --verbose
+
+      # Save even if the build failed: a partial ccache/vcpkg cache lets the
+      # next run resume instead of starting from scratch.
+      - name: Save caches
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .ccache
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: linux-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
+
+      # vcpkg/autoconf logs only exist on the runner's disk, so keep them on failure.
+      - name: Upload native build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-logs-linux
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/*.log
+            !${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/patch-*.log
+            ${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/*.log
+            !${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/patch-*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      # A tarball keeps the symlinks and executable bits, which an artifact's zip
+      # does not. Ladybird's libraries and helpers are first made to find each
+      # other inside the bundle instead of in this runner's build tree.
+      - name: Package app
+        run: |
+          set -euo pipefail
+          BUNDLE="build/linux/x64/$BUILD_MODE/bundle"
+          bash packages/libbird/tool/libbird_native.sh relocate-linux "$BUNDLE"
+          if env -u LD_LIBRARY_PATH ldd "$BUNDLE/rubisco_browser" | grep 'not found'; then
+            exit 1
+          fi
+          mkdir -p dist
+          tar -czf "dist/rubisco-browser-linux-x64.tar.gz" \
+            --transform 's,^\.,rubisco-browser,S' -C "$BUNDLE" .
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rubisco-browser-linux-x64-${{ env.BUILD_MODE }}
+          path: dist/rubisco-browser-linux-x64.tar.gz
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/rubisco-browser-linux-x64.tar.gz
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -19,7 +19,7 @@ You will need flutter master, with the new windowing api experiment enabled.
 
 When doing a clean build of Rubisco Browser on any device, you may run into build errors in general. What I recommend you to is to navigate to `packages/libbird/third_party/ladybird/Meta` and run `ladybird.py run`, if this happens. This will isolate any build issues, since there's a lot that can go wrong here.
 
-There is a system to download prebuilt objects for Android and macOS, however, I do not default to that as they may not always be available. If you would like to try this, create or edit the native_mode.local file in `packages/libbird`, and set the contents to `prebuilt`. You can switch between compiling locally by changing that file contents to `local`. Later I will default to downloading objects, as compiling ladybird is a bit of a task and requires a lot of environment configuration.
+There is a system to download prebuilt objects for Android, macOS and Linux (x64, Ubuntu 26.04 or a system as new), however, I do not default to that as they may not always be available. If you would like to try this, create or edit the native_mode.local file in `packages/libbird`, and set the contents to `prebuilt`. You can switch between compiling locally by changing that file contents to `local`. Later I will default to downloading objects, as compiling ladybird is a bit of a task and requires a lot of environment configuration.
 
 ## Support / Completeness
 Development is rapid, between both Rubisco Browser and Ladybird, so this may be out of date. Features generally are as follows;

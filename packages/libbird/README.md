@@ -17,9 +17,13 @@ as when flutter runs `pod install` automatically you cannot see build process. T
 To update Ladybird to a newer upstream commit, rebase `LADYBIRD_REF` in `third_party/ladybird.version` (the fork's `feat/flutterbird` branch, which is upstream master plus libbird's embedding hooks) onto upstream master, then set `LADYBIRD_REVISION` to the resulting commit and rerun your build. `libbird` will fetch the repository and move the checkout to the new pinned revision automatically.
 
 ## Native builds: compile locally, or use a prebuilt copy
-Compiling Ladybird and the engine takes hours. For macOS (Apple Silicon) and Android (arm64) a
-prebuilt copy of the native code can be used instead, which makes a build take minutes and needs no
-C++ toolchain, Rust, or Ladybird checkout.
+Compiling Ladybird and the engine takes hours. For macOS (Apple Silicon), Android (arm64) and Linux
+(x64) a prebuilt copy of the native code can be used instead, which makes a build take minutes and
+needs no Rust, Ladybird checkout, or toolchain for Ladybird. (A Linux app still needs what any Flutter
+Linux app does, as the plugin is compiled with it.)
+
+The Linux copy is built on Ubuntu 26.04, so it needs a system at least as new: an older glibc cannot
+load it.
 
 Pick one with `LIBBIRD_NATIVE_MODE`:
 
@@ -69,6 +73,11 @@ What is in a copy:
 - **Android:** the native libraries a local build packages (the engine, the plugin, the helper
   processes, the C++ runtime), plus Ladybird's assets and the SDL3 Java sources, unpacked into the
   Gradle build's `generated/` directory.
+- **Linux:** laid out like the app bundle (`lib/` with the engine and the libraries, `libexec/` with
+  the helper processes, `share/` with resources), unpacked into `cpp/build/LadybirdBundleLinux`.
+  Packaging it needs `patchelf`: Ladybird's build leaves paths into its own build tree in the
+  libraries and helpers, which `libbird_native.sh relocate-linux` replaces with paths relative to each
+  file. The Linux app workflow runs the same on the bundle it builds.
 
 ## Checking the embedding after moving the Ladybird pin
 `tool/engine_smoke_check.dart` drives the engine's C ABI directly (no Flutter, no window) and
