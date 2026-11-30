@@ -43,8 +43,13 @@ else()
         list(APPEND _ladybird_build_env "VCPKG_MAX_CONCURRENCY=1")
     endif()
 
+    # Xcode, which runs this on macOS, sets BUILD_ROOT to its own products
+    # directory. Some of Ladybird's dependencies build with make, and libvpx's
+    # takes a BUILD_ROOT that is set for the directory it builds in (it defaults
+    # to "."), so it looks there for the headers it generates and fails with
+    # "'vpx_config.h' file not found". Builds outside Xcode never see it.
     execute_process(
-        COMMAND ${CMAKE_COMMAND} -E env ${_ladybird_build_env} python3 "Meta/ladybird.py" build
+        COMMAND ${CMAKE_COMMAND} -E env --unset=BUILD_ROOT ${_ladybird_build_env} python3 "Meta/ladybird.py" build
         WORKING_DIRECTORY "${LADYBIRD_DIR}"
         RESULT_VARIABLE LADYBIRD_BUILD_RESULT
         OUTPUT_VARIABLE LADYBIRD_BUILD_STDOUT
