@@ -16,22 +16,74 @@ list(APPEND PLUGIN_SOURCES
   "ladybird_plugin.cc"
 )
 
-# Build the engine
-add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cpp" engine_build)
-
 set(LADYBIRD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/ladybird")
 set(VCPKG_TRIPLET "x64-linux-dynamic")
 
-file(GLOB LADYBIRD_LIBS "${LADYBIRD_DIR}/Build/release/lib64/*.so*" "${LADYBIRD_DIR}/Build/release/lib/*.so*")
-file(GLOB VCPKG_LIBS "${LADYBIRD_DIR}/Build/release/vcpkg_installed/${VCPKG_TRIPLET}/lib/*.so*")
-list(FILTER VCPKG_LIBS EXCLUDE REGEX "libz\.so")
-list(FILTER VCPKG_LIBS EXCLUDE REGEX "libharfbuzz\.so")
-file(GLOB LADYBIRD_LIBEXEC "${LADYBIRD_DIR}/Build/release/libexec/*")
+# Either compile the engine and Ladybird here, or unpack the copy CI built for
+# exactly this source. tool/libbird_native.sh decides (LIBBIRD_NATIVE_MODE, or
+# the native_mode.local file, see the README).
+set(LIBBIRD_NATIVE_TOOL "${CMAKE_CURRENT_SOURCE_DIR}/../tool/libbird_native.sh")
+execute_process(
+  COMMAND bash "${LIBBIRD_NATIVE_TOOL}" mode linux-x64
+  OUTPUT_VARIABLE LIBBIRD_RESOLVED_MODE
+  OUTPUT_STRIP_TRAILING_WHITESPACE
+  RESULT_VARIABLE LIBBIRD_MODE_RESULT
+)
+if(NOT LIBBIRD_MODE_RESULT EQUAL 0)
+  message(FATAL_ERROR "libbird_native.sh could not decide between a prebuilt and a local native build.")
+endif()
 
-list(APPEND LADYBIRD_LIBS ${VCPKG_LIBS})
+if(LIBBIRD_RESOLVED_MODE STREQUAL "prebuilt")
+  # A copy is laid out like the app bundle: lib/, libexec/ and share/.
+  set(LIBBIRD_PREBUILT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cpp/build/LadybirdBundleLinux")
+  execute_process(
+    COMMAND bash "${LIBBIRD_NATIVE_TOOL}" fetch linux-x64 "${LIBBIRD_PREBUILT_DIR}"
+    RESULT_VARIABLE LIBBIRD_FETCH_RESULT
+  )
+  if(NOT LIBBIRD_FETCH_RESULT EQUAL 0)
+    message(FATAL_ERROR "Could not fetch the prebuilt native copy of libbird.")
+  endif()
+  # What changes the copy this source needs, so that it is fetched again.
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+    "${LIBBIRD_NATIVE_TOOL}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/ladybird.version"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../cpp/engine.cpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../cpp/engine.h"
+  )
+
+  add_library(engine SHARED IMPORTED GLOBAL)
+  set_target_properties(engine PROPERTIES
+    IMPORTED_LOCATION "${LIBBIRD_PREBUILT_DIR}/lib/libengine.so")
+
+  set(LADYBIRD_LIBRARY_DIRS "${LIBBIRD_PREBUILT_DIR}/lib")
+  file(GLOB LADYBIRD_LIBS "${LIBBIRD_PREBUILT_DIR}/lib/*.so*")
+  # The engine is bundled through its target, below.
+  list(REMOVE_ITEM LADYBIRD_LIBS "${LIBBIRD_PREBUILT_DIR}/lib/libengine.so")
+  file(GLOB LADYBIRD_LIBEXEC "${LIBBIRD_PREBUILT_DIR}/libexec/*")
+  set(LADYBIRD_SHARE_DIR "${LIBBIRD_PREBUILT_DIR}/share")
+else()
+  # Build the engine
+  add_subdirectory("${CMAKE_CURRENT_SOURCE_DIR}/../cpp" engine_build)
+
+  set(LADYBIRD_VCPKG_LIB_DIR "${LADYBIRD_DIR}/Build/release/vcpkg_installed/${VCPKG_TRIPLET}/lib")
+  set(LADYBIRD_LIBRARY_DIRS
+    "${LADYBIRD_DIR}/Build/release/lib64"
+    "${LADYBIRD_DIR}/Build/release/lib"
+    "${LADYBIRD_VCPKG_LIB_DIR}"
+  )
+
+  file(GLOB LADYBIRD_LIBS "${LADYBIRD_DIR}/Build/release/lib64/*.so*" "${LADYBIRD_DIR}/Build/release/lib/*.so*")
+  file(GLOB VCPKG_LIBS "${LADYBIRD_VCPKG_LIB_DIR}/*.so*")
+  list(FILTER VCPKG_LIBS EXCLUDE REGEX "libz\.so")
+  list(FILTER VCPKG_LIBS EXCLUDE REGEX "libharfbuzz\.so")
+  list(APPEND LADYBIRD_LIBS ${VCPKG_LIBS})
+
+  file(GLOB LADYBIRD_LIBEXEC "${LADYBIRD_DIR}/Build/release/libexec/*")
+  set(LADYBIRD_SHARE_DIR "${LADYBIRD_DIR}/Build/release/share")
+endif()
 
 install(PROGRAMS ${LADYBIRD_LIBEXEC} DESTINATION "libexec" COMPONENT Runtime)
-install(DIRECTORY "${LADYBIRD_DIR}/Build/release/share" DESTINATION "." COMPONENT Runtime)
+install(DIRECTORY "${LADYBIRD_SHARE_DIR}" DESTINATION "." COMPONENT Runtime)
 
 # Define the plugin library target. Its name must not be changed (see comment
 # on PLUGIN_NAME above).
@@ -63,11 +115,9 @@ target_link_libraries(${PLUGIN_NAME} PRIVATE flutter)
 target_link_libraries(${PLUGIN_NAME} PRIVATE PkgConfig::GTK)
 target_link_libraries(${PLUGIN_NAME} PRIVATE engine)
 
-target_link_libraries(${PLUGIN_NAME} PUBLIC
-    "-Wl,-rpath-link,${LADYBIRD_DIR}/Build/release/lib64"
-    "-Wl,-rpath-link,${LADYBIRD_DIR}/Build/release/lib"
-    "-Wl,-rpath-link,${LADYBIRD_DIR}/Build/release/vcpkg_installed/${VCPKG_TRIPLET}/lib"
-)
+foreach(library_dir ${LADYBIRD_LIBRARY_DIRS})
+  target_link_libraries(${PLUGIN_NAME} PUBLIC "-Wl,-rpath-link,${library_dir}")
+endforeach()
 
 # List of absolute paths to libraries that should be bundled with the plugin.
 # This list could contain prebuilt libraries, or libraries created by an

@@ -3,7 +3,7 @@
 # using a prebuilt copy of it, and fetches or packages the prebuilt copy.
 #
 # Every build step that has to decide (the macOS pod, the Android Gradle build,
-# the Dart build hook) asks this script, so the decision is made one way.
+# the Linux plugin's CMake file, the Dart build hook) asks this script, so the decision is made one way.
 #
 #   libbird_native.sh mode [platform]           local or prebuilt, as resolved
 #   libbird_native.sh fingerprint               what a prebuilt copy must match
@@ -12,8 +12,11 @@
 #   libbird_native.sh fetch <platform> <dest>   download, verify and unpack it
 #   libbird_native.sh package <platform> <src> <out-dir>
 #                                               pack a build's output (CI)
+#   libbird_native.sh relocate-linux <root>     make the Linux libraries and
+#                                               helpers under <root> find each
+#                                               other wherever <root> is
 #
-# Platforms: macos-arm64, android-arm64-v8a.
+# Platforms: macos-arm64, android-arm64-v8a, linux-x64.
 #
 # The mode comes from, in this order:
 #   1. the LIBBIRD_NATIVE_MODE environment variable,
@@ -97,8 +100,8 @@ sha256_of_stdin() {
 
 validate_platform() {
   case "$1" in
-    macos-arm64 | android-arm64-v8a) ;;
-    *) die "unknown platform '$1' (expected macos-arm64 or android-arm64-v8a)" ;;
+    macos-arm64 | android-arm64-v8a | linux-x64) ;;
+    *) die "unknown platform '$1' (expected macos-arm64, android-arm64-v8a or linux-x64)" ;;
   esac
 }
 
@@ -246,6 +249,9 @@ required_entries() {
         "ladybirdHelperJniLibs/arm64-v8a/libladybird-render.so" \
         "ladybirdAssets/ladybird-assets.zip"
       ;;
+    linux-x64)
+      echo "lib/libengine.so libexec/ladybird-render libexec/ladybird-net share/Lagom"
+      ;;
   esac
 }
 
@@ -363,6 +369,84 @@ package_android_stage() {
     die "found neither SDL3 Java sources under ${ladybird_build}/generated/sdl3Java nor an SDL3 jar under ${ladybird_dir}/Build/vcpkg-release/packages"
 }
 
+# Rewrites where Ladybird's libraries and helper processes look for libraries.
+# <root> is laid out like a Linux app bundle (and a prebuilt copy): lib/ and
+# libexec/. Ladybird's build leaves paths into its own build tree in them, which
+# exist on no other machine.
+relocate_linux() {
+  local root="$1"
+  [[ -d "${root}/lib" && -d "${root}/libexec" ]] ||
+    die "${root} does not have lib/ and libexec/"
+  command -v patchelf >/dev/null 2>&1 || die "relocating needs patchelf"
+
+  local file patched=()
+  for file in "${root}"/lib/*.so* "${root}"/libexec/*; do
+    [[ -f "${file}" && ! -L "${file}" ]] || continue
+    [[ "$(head -c 4 "${file}" | tail -c 3)" == ELF ]] || continue
+    case "$(basename "${file}")" in
+      # An app bundle also holds these, which are not Ladybird's. Flutter's own
+      # are best left as built, and jni's (unused on Linux) points at a JDK.
+      libapp.so | libflutter_linux_gtk.so | libdartjni.so) continue ;;
+    esac
+    # Every library, not only the ones that had a path: the loader looks for a
+    # library's dependencies using that library's own path, and not the path of
+    # the program that loaded it.
+    if [[ "${file}" == "${root}"/lib/* ]]; then
+      patchelf --set-rpath '$ORIGIN' "${file}"
+    else
+      patchelf --set-rpath '$ORIGIN/../lib' "${file}"
+    fi
+    patched+=("${file}")
+  done
+  ((${#patched[@]} > 0)) || die "found nothing to relocate in ${root}"
+
+  # What is left unresolved now is neither in ${root} nor on this system.
+  local unresolved=0 missing
+  for file in "${patched[@]}"; do
+    # (Installed libraries are not executable, which ldd warns about.)
+    missing="$(env -u LD_LIBRARY_PATH ldd "${file}" 2>/dev/null | grep 'not found' || true)"
+    if [[ -n "${missing}" ]]; then
+      log "${file}:"
+      echo "${missing}" >&2
+      unresolved=1
+    fi
+  done
+  ((unresolved == 0)) || die "some libraries cannot be found (listed above)"
+  log "relocated ${#patched[@]} files under ${root}"
+}
+
+# <build_dir> is where cpp/CMakeLists.txt was built, which holds the engine. The
+# rest comes from Ladybird's build tree, the same files linux/CMakeLists.txt
+# bundles after a local build.
+package_linux_stage() {
+  local build_dir="$1" stage="$2"
+  local ladybird_dir="${LIBBIRD_LADYBIRD_DIR:-${PACKAGE_ROOT}/third_party/ladybird}"
+  local release="${ladybird_dir}/Build/release"
+
+  [[ -f "${build_dir}/libengine.so" ]] || die "no libengine.so in ${build_dir}"
+  [[ -d "${release}/libexec" ]] || die "no libexec in ${release}"
+  [[ -d "${release}/share" ]] || die "no share in ${release}"
+
+  mkdir -p "${stage}/lib"
+  local dir library
+  # Ladybird installs into lib or lib64, as the distribution does.
+  for dir in "${release}/lib" "${release}/lib64" "${release}/vcpkg_installed/x64-linux-dynamic/lib"; do
+    for library in "${dir}"/*.so*; do
+      [[ -e "${library}" ]] || continue
+      case "$(basename "${library}")" in
+        # GTK uses the system's, which these would take the place of.
+        libz.so* | libharfbuzz.so*) continue ;;
+      esac
+      cp -P "${library}" "${stage}/lib/"
+    done
+  done
+  cp "${build_dir}/libengine.so" "${stage}/lib/"
+  cp -R "${release}/libexec" "${stage}/libexec"
+  cp -R "${release}/share" "${stage}/share"
+
+  relocate_linux "${stage}"
+}
+
 package_artifact() {
   local platform="$1" source="$2" out_dir="$3"
   validate_platform "${platform}"
@@ -376,10 +460,16 @@ package_artifact() {
   TEMP_DIRS+=("${manifest_dir}")
 
   local root="${source}"
-  if [[ "${platform}" == android-arm64-v8a ]]; then
+  if [[ "${platform}" == android-arm64-v8a || "${platform}" == linux-x64 ]]; then
     stage="$(mktemp -d)"
     TEMP_DIRS+=("${stage}")
-    package_android_stage "${source}" "${stage}"
+    if [[ "${platform}" == linux-x64 ]]; then
+      package_linux_stage "${source}" "${stage}"
+    else
+      package_android_stage "${source}" "${stage}"
+    fi
+    # mktemp makes the directory for its owner alone, and it is packed as ".".
+    chmod 755 "${stage}"
     root="${stage}"
   fi
   check_required_entries "${platform}" "${root}"
@@ -421,6 +511,10 @@ main() {
       ;;
     fetch) fetch_artifact "${1:-}" "${2:-}" ;;
     package) package_artifact "${1:-}" "${2:-}" "${3:-}" ;;
+    relocate-linux)
+      [[ -n "${1:-}" ]] || die "relocate-linux needs a directory"
+      relocate_linux "$1"
+      ;;
     -h | --help | help | "") usage ;;
     *)
       usage

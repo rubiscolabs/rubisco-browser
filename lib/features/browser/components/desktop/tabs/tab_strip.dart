@@ -295,6 +295,7 @@ class _TabDragHandleState extends ConsumerState<_TabDragHandle> {
     _drags?.start(
       windowId: widget.windowId,
       tabId: widget.tabId,
+      pointerId: event.pointer,
       down: down,
       pointer: event.position,
       tabTopLeft: box.localToGlobal(Offset.zero),

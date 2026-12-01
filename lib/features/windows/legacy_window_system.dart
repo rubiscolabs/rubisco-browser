@@ -1,9 +1,13 @@
+import 'dart:io';
+
 import 'package:bird_core/bird_core.dart';
+import 'package:flutter/foundation.dart';
 import 'package:rubisco_browser/features/windows/window_system.dart';
 import 'package:window_manager/window_manager.dart';
 
-/// The single window of a desktop that does not have several here yet (Linux
-/// and Windows), through `package:window_manager`.
+/// The single window of a desktop that does not have several here (Windows, and
+/// Linux in a build without Flutter's windowing feature), through
+/// `package:window_manager`.
 class SingleWindowSystem extends WindowSystem with WindowListener {
   SingleWindowSystem() {
     windowManager.addListener(this);
@@ -11,6 +15,27 @@ class SingleWindowSystem extends WindowSystem with WindowListener {
 
   final Map<int, List<void Function(bool)>> _fullscreenListeners = {};
   bool _isFullscreen = false;
+  final ValueNotifier<bool> _maximized = ValueNotifier(false);
+
+  // The title bar is hidden, and on Linux its buttons go with it. Windows keeps
+  // its own.
+  @override
+  bool get drawsWindowControls => Platform.isLinux;
+
+  @override
+  void minimize(int windowId) => windowManager.minimize();
+
+  @override
+  bool isMaximized(int windowId) => _maximized.value;
+
+  @override
+  Listenable windowStateOf(int windowId) => _maximized;
+
+  @override
+  void onWindowMaximize() => _maximized.value = true;
+
+  @override
+  void onWindowUnmaximize() => _maximized.value = false;
 
   @override
   bool get supportsMultipleWindows => false;

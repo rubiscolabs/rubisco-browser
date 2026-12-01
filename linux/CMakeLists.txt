@@ -4,7 +4,7 @@ project(runner LANGUAGES CXX)
 
 # The name of the executable created for the application. Change this to change
 # the on-disk name of your application.
-set(BINARY_NAME "Rubisco Browser")
+set(BINARY_NAME "rubisco_browser")
 # The unique GTK application identifier for this application. See:
 # https://wiki.gnome.org/HowDoI/ChooseApplicationID
 set(APPLICATION_ID "dev.rubiscolabs.browser")
@@ -70,24 +70,8 @@ set_target_properties(${BINARY_NAME}
 )
 
 # Prefer DT_RPATH over DT_RUNPATH so bundled libs are considered for indirect
-# dependencies loaded through system GTK (for example, libxml2 from Ladybird).
+# dependencies loaded through system GTK.
 target_link_options(${BINARY_NAME} PRIVATE "-Wl,--disable-new-dtags")
-
-# Find the specific libxml2 built by vcpkg for Ladybird to prevent system collision
-set(LADYBIRD_VCPKG_LIB_DIR "${CMAKE_CURRENT_SOURCE_DIR}/flutter/ephemeral/.plugin_symlinks/ladybird/third_party/ladybird/Build/release/vcpkg_installed/x64-linux-dynamic/lib")
-
-find_library(VCPKG_XML2_LIB
-  NAMES xml2 libxml2.so libxml2.so.2
-  PATHS "${LADYBIRD_VCPKG_LIB_DIR}"
-  NO_DEFAULT_PATH
-)
-
-if(VCPKG_XML2_LIB)
-  target_link_libraries(${BINARY_NAME} PRIVATE ${VCPKG_XML2_LIB})
-else()
-  message(FATAL_ERROR "Could not find vcpkg libxml2 path natively at ${LADYBIRD_VCPKG_LIB_DIR}")
-endif()
-
 
 # Generated plugin build rules, which manage building the plugins and adding
 # them to the application.

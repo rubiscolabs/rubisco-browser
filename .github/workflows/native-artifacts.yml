@@ -1,7 +1,7 @@
 name: Native artifacts
 
-# Builds libbird's native code (Ladybird and the engine) for macOS and Android
-# and attaches it to the release `libbird-native-<fingerprint>`, where
+# Builds libbird's native code (Ladybird and the engine) for macOS, Android and
+# Linux and attaches it to the release `libbird-native-<fingerprint>`, where
 # LIBBIRD_NATIVE_MODE=prebuilt and =auto fetch it from instead of compiling it
 # (see "Native builds" in packages/libbird/README.md).
 #
@@ -26,7 +26,7 @@ on:
       platforms:
         description: Which platforms to build
         type: choice
-        options: [all, macos, android]
+        options: [all, macos, android, linux]
         default: all
       force:
         description: Rebuild a platform even if the release already has its artifact
@@ -56,8 +56,10 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       macos_asset: ${{ steps.plan.outputs.macos_asset }}
       android_asset: ${{ steps.plan.outputs.android_asset }}
+      linux_asset: ${{ steps.plan.outputs.linux_asset }}
       build_macos: ${{ steps.plan.outputs.build_macos }}
       build_android: ${{ steps.plan.outputs.build_android }}
+      build_linux: ${{ steps.plan.outputs.build_linux }}
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -73,6 +75,7 @@ jobs:
           TAG=$(bash "$NATIVE_TOOL" tag)
           MACOS_ASSET=$(bash "$NATIVE_TOOL" asset-name macos-arm64)
           ANDROID_ASSET=$(bash "$NATIVE_TOOL" asset-name android-arm64-v8a)
+          LINUX_ASSET=$(bash "$NATIVE_TOOL" asset-name linux-x64)
 
           # The assets the release has, if it exists yet.
           EXISTING=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
@@ -90,14 +93,17 @@ jobs:
           }
           BUILD_MACOS=$(wanted macos "$MACOS_ASSET")
           BUILD_ANDROID=$(wanted android "$ANDROID_ASSET")
+          BUILD_LINUX=$(wanted linux "$LINUX_ASSET")
 
           {
             echo "fingerprint=$FINGERPRINT"
             echo "tag=$TAG"
             echo "macos_asset=$MACOS_ASSET"
             echo "android_asset=$ANDROID_ASSET"
+            echo "linux_asset=$LINUX_ASSET"
             echo "build_macos=$BUILD_MACOS"
             echo "build_android=$BUILD_ANDROID"
+            echo "build_linux=$BUILD_LINUX"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -109,6 +115,7 @@ jobs:
             echo "|---|---|"
             echo "| macOS arm64 | $BUILD_MACOS |"
             echo "| Android arm64-v8a | $BUILD_ANDROID |"
+            echo "| Linux x64 | $BUILD_LINUX |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   macos:
@@ -392,12 +399,133 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  linux:
+    needs: plan
+    if: needs.plan.outputs.build_linux == 'true'
+    # Ladybird needs Qt 6.10 or newer to configure, which 26.04 is the first
+    # Ubuntu to have. It also sets the oldest system a copy works on.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 360
+    env:
+      # A copy has to run on CPUs other than the runner's. Without this Ladybird
+      # builds for whatever it is run on (-march=native, -Ctarget-cpu=native).
+      LADYBIRD_BASELINE_CPU_TARGET: 'ON'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 3G
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Free up disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force || true
+          df -h /
+
+      # What Ladybird's own CI installs (Meta/Docker/ci), and patchelf for
+      # packaging.
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf autoconf-archive automake build-essential ccache clang-22 \
+            cmake curl dpkg-dev file fonts-liberation2 git glslang-tools \
+            libclang-rt-22-dev libdrm-dev libegl1-mesa-dev libgl1-mesa-dev \
+            libncurses-dev libpulse-dev libstdc++-16-dev libtool libwayland-dev \
+            libxcb-icccm4-dev lld-22 llvm-22 nasm ninja-build patchelf pkg-config \
+            python3 python3-venv qt6-base-dev qt6-positioning-dev \
+            qt6-tools-dev-tools tar unzip xz-utils zip
+          for tool in clang clang++ ld.lld; do
+            sudo update-alternatives --install "/usr/bin/$tool" "$tool" "/usr/bin/$tool-22" 100
+            sudo update-alternatives --set "$tool" "/usr/bin/$tool-22"
+          done
+          sudo update-alternatives --install /usr/bin/cc cc /usr/bin/clang-22 100
+          sudo update-alternatives --install /usr/bin/c++ c++ /usr/bin/clang++-22 100
+          sudo update-alternatives --set cc /usr/bin/clang-22
+          sudo update-alternatives --set c++ /usr/bin/clang++-22
+          clang --version | grep 'version 22'
+
+      # Before restoring caches: one goes inside the checkout, which can only be
+      # cloned into while it is empty.
+      - name: Fetch Ladybird source
+        run: bash packages/libbird/tool/ensure_ladybird_source.sh
+
+      - name: Install Rust toolchain pinned by Ladybird
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: |
+          CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup default "$CHANNEL"
+          cargo --version
+
+      - name: Restore caches
+        uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            .ccache
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: native-linux-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
+          restore-keys: |
+            native-linux-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
+            native-linux-
+
+      - name: Bootstrap vcpkg
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: ./Meta/ladybird.py vcpkg --preset Release
+
+      # What the Linux plugin's add_subdirectory(../cpp) does in an app build:
+      # cpp/CMakeLists.txt drives Ladybird's own build and links the engine.
+      - name: Build the engine and Ladybird
+        run: |
+          cmake -S packages/libbird/cpp -B packages/libbird/cpp/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+          cmake --build packages/libbird/cpp/build
+
+      - name: Save caches
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .ccache
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: native-linux-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
+
+      - name: Upload native build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-logs-linux
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/*.log
+            !${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/patch-*.log
+            ${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/*.log
+            !${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/patch-*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ARCHIVE=$(bash "$NATIVE_TOOL" package linux-x64 packages/libbird/cpp/build dist)
+          test "$(basename "$ARCHIVE")" = "${{ needs.plan.outputs.linux_asset }}"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libbird-native-linux
+          path: dist/*
+          if-no-files-found: error
+
   # Attaches whatever was built to the release for this fingerprint, creating it
   # if need be. A platform that failed does not hold back one that did: lookups
   # are per platform, so a release with only one of them is a fine release.
   publish:
-    needs: [plan, macos, android]
-    if: ${{ !cancelled() && (needs.macos.result == 'success' || needs.android.result == 'success') }}
+    needs: [plan, macos, android, linux]
+    if: ${{ !cancelled() && (needs.macos.result == 'success' || needs.android.result == 'success' || needs.linux.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

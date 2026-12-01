@@ -17,6 +17,8 @@ import 'package:rubisco_browser/features/mobile/theme/mobile_theme.dart';
 import 'package:rubisco_browser/features/settings/settings_controller.dart';
 import 'package:rubisco_browser/features/windows/browser_shell.dart';
 import 'package:rubisco_browser/features/windows/legacy_window_system.dart';
+import 'package:rubisco_browser/features/windows/linux/linux_multi_window_app.dart';
+import 'package:rubisco_browser/features/windows/linux/linux_window_system.dart';
 import 'package:rubisco_browser/features/windows/macos/mac_devtools_windows.dart';
 import 'package:rubisco_browser/features/windows/macos/mac_window_system.dart';
 import 'package:rubisco_browser/features/windows/macos/multi_window_app.dart';
@@ -28,10 +30,13 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDownloads();
 
-  // macOS gives each browser window a window of its own. Elsewhere the app is
-  // one window, or the screen.
+  // macOS and Linux give each browser window a window of its own. Elsewhere the
+  // app is one window, or the screen. A Linux build without Flutter's windowing
+  // feature, which only the master channel has, is one window too.
   if (Platform.isMacOS) {
     _runMultiWindow();
+  } else if (Platform.isLinux && windowingIsAvailable) {
+    _runLinuxMultiWindow();
   } else {
     await _runSingleWindow();
   }
@@ -85,6 +90,27 @@ void _runMultiWindow() {
     UncontrolledProviderScope(
       container: container,
       child: MultiWindowApp(system: windows, devTools: devTools),
+    ),
+  );
+}
+
+void _runLinuxMultiWindow() {
+  final windows = LinuxWindowSystem();
+  final container = _createContainer(windows);
+
+  // The same order as on macOS, for the same reasons.
+  final shell = container.read(browserShellProvider);
+  container.read(settingsProvider);
+  windows.onCloseRequested = shell.closeWindow;
+  windows.start(container);
+  container.read(extensionServiceProvider);
+  container.read(devToolsProvider);
+  unawaited(usePlatformPasskeys());
+
+  runWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: LinuxMultiWindowApp(system: windows),
     ),
   );
 }

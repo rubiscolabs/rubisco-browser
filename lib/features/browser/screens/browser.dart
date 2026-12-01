@@ -18,6 +18,7 @@ import 'package:rubisco_browser/features/browser/state/tab_layout_mode.dart';
 import 'package:rubisco_browser/features/mobile/browser/mobile_browser_layout.dart';
 import 'package:rubisco_browser/features/mobile/mobile_platform.dart';
 import 'package:rubisco_browser/features/settings/frame_statistics_setting.dart';
+import 'package:rubisco_browser/features/windows/window_controls.dart';
 import 'package:rubisco_browser/features/windows/window_scope.dart';
 import 'package:ladybird/ladybird.dart';
 
@@ -211,9 +212,12 @@ class _BrowserWindowScreenState extends ConsumerState<BrowserWindowScreen>
                               ? Column(
                                   key: const ValueKey('vertical-layout'),
                                   children: [
+                                    // With the tabs at the side, this bar is
+                                    // the top right of the window.
                                     BrowserOmniboxBar(
                                       currentTabController:
                                           currentTabController,
+                                      trailing: const WindowControls(),
                                     ),
                                     Expanded(
                                       child: Container(

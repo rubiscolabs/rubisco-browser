@@ -13,6 +13,7 @@ String? _nativePlatform(BuildInput input) {
     final architecture = code.targetArchitecture.name;
     if (os == 'macos' && architecture == 'arm64') return 'macos-arm64';
     if (os == 'android' && architecture == 'arm64') return 'android-arm64-v8a';
+    if (os == 'linux' && architecture == 'x64') return 'linux-x64';
   } catch (_) {
     // The build does not say what it is for; compiling is the safe reading.
   }
