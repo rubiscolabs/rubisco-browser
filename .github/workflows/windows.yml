@@ -40,6 +40,13 @@ jobs:
         shell: bash
 
     steps:
+      # Before checkout: Ladybird's vcpkg and cargo trees exceed MAX_PATH.
+      - name: Enable long paths
+        shell: pwsh
+        run: |
+          New-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force
+          git config --system core.longpaths true
+
       - uses: actions/checkout@v7.0.1
 
       # Ladybird, and the engine with it, are compiled by clang-cl, in the
