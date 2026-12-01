@@ -422,7 +422,8 @@ jobs:
           df -h /
 
       # What Ladybird's own CI installs (Meta/Docker/ci), and patchelf for
-      # packaging.
+      # packaging. PipeWire (the camera service) and libva's headers (video
+      # through VA-API) are required on Linux.
       - name: Install build dependencies
         run: |
           sudo apt-get update
@@ -430,7 +431,8 @@ jobs:
             autoconf autoconf-archive automake build-essential ccache clang-22 \
             cmake curl dpkg-dev file fonts-liberation2 git glslang-tools \
             libclang-rt-22-dev libdrm-dev libegl1-mesa-dev libgl1-mesa-dev \
-            libncurses-dev libpulse-dev libstdc++-16-dev libtool libwayland-dev \
+            libncurses-dev libpipewire-0.3-dev libpulse-dev libstdc++-16-dev \
+            libtool libva-dev libwayland-dev \
             libxcb-icccm4-dev lld-22 llvm-22 nasm ninja-build patchelf pkg-config \
             python3 python3-venv qt6-base-dev qt6-positioning-dev \
             qt6-tools-dev-tools tar unzip xz-utils zip
