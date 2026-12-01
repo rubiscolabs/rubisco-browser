@@ -1,7 +1,7 @@
 name: ladybird
 description: "An unofficial embedding library for Ladybird"
 version: 0.0.4
-homepage: https://github.com/EricApostal/flutterbird
+homepage: https://github.com/rubiscolabs/rubisco-browser
 
 native_assets: true
 

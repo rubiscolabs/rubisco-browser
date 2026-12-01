@@ -23,10 +23,10 @@ Pod::Spec.new do |s|
   s.name             = 'ladybird'
   s.version          = '0.0.1'
   s.summary          = 'Ladybird interface for Flutter.'
-  s.homepage         = 'https://github.com/EricApostal/flutterbird'
+  s.homepage         = 'https://github.com/rubiscolabs/rubisco-browser'
   s.license          = { :type => 'BSD', :file => '../LICENSE' }
   s.author           = { 'Eric Apostal' => 'eric@rubiscoapp.com' }
-  s.source           = { :git => 'https://github.com/EricApostal/flutterbird.git', :tag => s.version.to_s }
+  s.source           = { :git => 'https://github.com/rubiscolabs/rubisco-browser.git', :tag => s.version.to_s }
 
   s.source_files        = 'Classes/**/*'
   s.public_header_files = 'Classes/**/*.h'
