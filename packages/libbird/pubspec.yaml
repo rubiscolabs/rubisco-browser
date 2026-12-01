@@ -47,6 +47,9 @@ flutter:
         pluginClass: LadybirdPlugin
       macos:
         pluginClass: LadybirdPlugin
+
+      windows:
+        pluginClass: LadybirdPluginCApi
   
 ffigen:
   name: LadybirdBindings

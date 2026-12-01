@@ -173,6 +173,7 @@ target_link_libraries(engine PRIVATE
     LibWeb
     LibWebCommon
     LibWebView
+    LibHTTP
     LibRequests
     LibURL
     OpenSSL::Crypto

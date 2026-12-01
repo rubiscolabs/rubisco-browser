@@ -1,7 +1,7 @@
 import 'dart:ffi' as ffi;
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:ladybird/src/engine_library.dart';
 
 typedef _InspectNative = ffi.Void Function(ffi.Int, ffi.Int, ffi.Int);
 
@@ -12,9 +12,7 @@ class LadybirdDevTools {
 
   static final LadybirdDevTools instance = LadybirdDevTools._();
 
-  late final ffi.DynamicLibrary _library = Platform.isAndroid
-      ? ffi.DynamicLibrary.open('libengine.so')
-      : ffi.DynamicLibrary.process();
+  late final ffi.DynamicLibrary _library = openEngineLibrary();
 
   late final _start = _library
       .lookupFunction<ffi.Int Function(), int Function()>('devtools_start');

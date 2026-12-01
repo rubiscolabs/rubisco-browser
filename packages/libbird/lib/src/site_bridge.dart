@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:ffi' as ffi;
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:ladybird/src/engine_library.dart';
 
 /// How the user answered a permission prompt, in the engine's order
 /// (`Web::Permissions::PromptOutcome`).
@@ -139,9 +139,7 @@ class LadybirdSiteBridge extends ChangeNotifier {
 
   static final LadybirdSiteBridge instance = LadybirdSiteBridge._();
 
-  late final ffi.DynamicLibrary _library = Platform.isAndroid
-      ? ffi.DynamicLibrary.open('libengine.so')
-      : ffi.DynamicLibrary.process();
+  late final ffi.DynamicLibrary _library = openEngineLibrary();
 
   late final _setPermissionCallbacks = _library
       .lookupFunction<

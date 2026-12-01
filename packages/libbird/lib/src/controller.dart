@@ -6,6 +6,7 @@ import 'package:ffi/ffi.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:flutter/services.dart';
+import 'package:ladybird/src/engine_library.dart';
 import 'package:ladybird/src/generated/engine_bindings.g.dart';
 import 'package:ladybird/src/models/context_menu.dart';
 import 'package:ladybird/src/models/context_menu_target.dart';
@@ -16,12 +17,7 @@ import 'package:ladybird/src/models/unhandled_key.dart';
 import 'package:ladybird/src/models/settings.dart';
 import 'dart:ui' as ui;
 
-ffi.DynamicLibrary _openLadybirdLibrary() {
-  if (Platform.isAndroid) {
-    return ffi.DynamicLibrary.open('libengine.so');
-  }
-  return ffi.DynamicLibrary.process();
-}
+ffi.DynamicLibrary _openLadybirdLibrary() => openEngineLibrary();
 
 /// A view the engine made for a page: a link that opens a new tab, or
 /// `window.open`. The page that asked stays its opener, so it has to be shown

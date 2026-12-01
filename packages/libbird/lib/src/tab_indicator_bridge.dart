@@ -1,7 +1,7 @@
 import 'dart:ffi' as ffi;
-import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:ladybird/src/engine_library.dart';
 
 typedef _IndicatorNative = ffi.Void Function(ffi.Int, ffi.Int, ffi.Bool);
 
@@ -20,9 +20,7 @@ class LadybirdTabIndicators {
 
   static final LadybirdTabIndicators instance = LadybirdTabIndicators._();
 
-  late final ffi.DynamicLibrary _library = Platform.isAndroid
-      ? ffi.DynamicLibrary.open('libengine.so')
-      : ffi.DynamicLibrary.process();
+  late final ffi.DynamicLibrary _library = openEngineLibrary();
 
   late final _setCallback = _library
       .lookupFunction<

@@ -1,12 +1,10 @@
 import 'dart:ffi' as ffi;
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:ladybird/src/engine_library.dart';
 
-final ffi.DynamicLibrary _library = Platform.isAndroid
-    ? ffi.DynamicLibrary.open('libengine.so')
-    : ffi.DynamicLibrary.process();
+final ffi.DynamicLibrary _library = openEngineLibrary();
 
 /// The pages in the history, newest first, at most [limit] of them, as the JSON
 /// the engine gives (see `history_entries_json` in engine.h). Empty when there

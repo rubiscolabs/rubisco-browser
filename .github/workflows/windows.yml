@@ -1,0 +1,142 @@
+name: Windows App
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: Flutter build mode
+        type: choice
+        options: [release, debug]
+        default: release
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  LADYBIRD_DIR: packages/libbird/third_party/ladybird
+  # The app has to run on CPUs other than the runner's.
+  LADYBIRD_BASELINE_CPU_TARGET: 'ON'
+  # A prebuilt copy of the native code is used where CI made one for this source;
+  # otherwise Ladybird and the engine are compiled here.
+  LIBBIRD_NATIVE_MODE: auto
+  BUILD_MODE: ${{ inputs.build_mode || 'release' }}
+
+jobs:
+  app:
+    runs-on: windows-2025
+    timeout-minutes: 360
+    permissions:
+      contents: write # needed to attach the app to a release on tag builds
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Ladybird, and the engine with it, are compiled by clang-cl, in the
+      # environment of a Visual Studio command prompt, which every later step
+      # of the job has. The app is compiled by Visual Studio's own compiler.
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install tools
+        run: |
+          choco install pkgconfiglite ninja -y --no-progress
+          clang-cl --version
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 2bad48cd01897ad3cec62ba19dcb72944e3aa50e
+          channel: master
+          cache: true
+
+      - name: Fetch Ladybird source
+        run: bash packages/libbird/tool/ensure_ladybird_source.sh
+
+      - name: Install Rust toolchain pinned by Ladybird
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: |
+          CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup default "$CHANNEL"
+          cargo --version
+
+      - name: Restore caches
+        uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: windows-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
+          restore-keys: |
+            windows-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
+            windows-
+
+      - name: Flutter pub get
+        run: flutter pub get
+
+      # Only when there is no prebuilt copy: the plugin's CMake file wants a
+      # Ladybird that is built.
+      - name: Build Ladybird
+        if: env.LIBBIRD_NATIVE_MODE != 'prebuilt'
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: py Meta/ladybird.py build
+
+      - name: Build Windows app
+        run: flutter build windows --${{ env.BUILD_MODE }} --verbose
+
+      - name: Save caches
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: windows-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
+
+      - name: Upload native build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-logs-windows
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/*.log
+            ${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Package app
+        run: |
+          set -euo pipefail
+          BUNDLE="build/windows/x64/runner/${BUILD_MODE^}"
+          ls "$BUNDLE"
+          test -f "$BUNDLE/rubisco_browser.exe"
+          test -f "$BUNDLE/engine.dll"
+          mkdir -p dist
+          (cd "$BUNDLE" && 7z a -tzip "$GITHUB_WORKSPACE/dist/rubisco-browser-windows-x64.zip" . -bso0)
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rubisco-browser-windows-x64-${{ env.BUILD_MODE }}
+          path: dist/rubisco-browser-windows-x64.zip
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/rubisco-browser-windows-x64.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -13,7 +13,13 @@ typedef _Bool bool;
 #endif
 
 #if defined(_WIN32)
+// The engine exports what its header declares, and whoever includes the header
+// to use the engine imports it.
+#ifdef LADYBIRD_ENGINE_EXPORTS
 #define LADYBIRD_API __declspec(dllexport)
+#else
+#define LADYBIRD_API __declspec(dllimport)
+#endif
 #else
 #define LADYBIRD_API                                                           \
   __attribute__((visibility("default"))) __attribute__((used))
@@ -61,6 +67,27 @@ LADYBIRD_API void release_latest_frame(void *frame_handle);
 LADYBIRD_API bool
 acquire_latest_linux_dmabuf_frame(int view_id,
                                   LadybirdLinuxDmaBufFrame *out_frame);
+
+// The Direct3D texture of a view's latest frame, on Windows, where the compositor
+// draws into textures that it shares by handle (an NT handle to a
+// DXGI_FORMAT_R8G8B8A8_UNORM texture with premultiplied alpha, opened with
+// ID3D11Device1::OpenSharedResource1). `buffer_id` names the texture, which the
+// compositor draws into again and again, so the caller keeps what it opened for
+// it. `handle` is only set when `buffer_id` is not `known_buffer_id` (pass 0 for
+// none); it is a handle the caller owns and closes. Returns false when the
+// latest frame is not a texture, as when it is a bitmap, which
+// acquire_latest_frame() gives.
+typedef struct {
+  void *handle;
+  int width;
+  int height;
+  uint64_t buffer_id;
+  uint64_t generation;
+} LadybirdWindowsD3DFrame;
+
+LADYBIRD_API bool
+acquire_latest_windows_d3d_frame(int view_id, uint64_t known_buffer_id,
+                                 LadybirdWindowsD3DFrame *out_frame);
 
 LADYBIRD_API void set_frame_callback(int view_id, FrameCallback callback,
                                      void *context);

@@ -36,7 +36,9 @@ class ExternalLinks {
       _startLinux();
       return;
     }
-    if (!Platform.isAndroid && !Platform.isMacOS) return;
+    if (!Platform.isAndroid && !Platform.isMacOS && !Platform.isWindows) {
+      return;
+    }
 
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'openUrl') _open(call.arguments as String?);

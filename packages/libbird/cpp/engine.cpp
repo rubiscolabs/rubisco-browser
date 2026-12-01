@@ -17,6 +17,8 @@
 #ifdef __APPLE__
 #include "platform/macos_view_backend.h"
 #include <IOSurface/IOSurface.h>
+#elif defined(_WIN32)
+#include "platform/windows_view_backend.h"
 #else
 #include "platform/linux_view_backend.h"
 #endif
@@ -104,7 +106,7 @@
 #include <LibWebView/WebContentPage.h>
 #include <LibWebView/WebUI.h>
 #include <LibWebView/WebUI/ApplicationWebUI.h>
-#ifndef __APPLE__
+#if !defined(__APPLE__) && !defined(_WIN32)
 #include <unistd.h>
 #endif
 
@@ -469,6 +471,8 @@ extern "C" void configure_android_runtime(const char *, const char *,
 static std::unique_ptr<ViewBackend> create_view_backend() {
 #ifdef __APPLE__
   return std::make_unique<MacOSViewBackend>();
+#elif defined(_WIN32)
+  return std::make_unique<WindowsViewBackend>();
 #else
   return std::make_unique<LinuxViewBackend>();
 #endif
@@ -2351,6 +2355,22 @@ public:
       refresh_android_hardware_buffer();
 #endif
 
+#if defined(_WIN32) && defined(USE_DIRECTX)
+      // The compositor draws into Direct3D textures it shares by handle. The
+      // plugin opens the handle on the device Flutter draws with, so a frame is
+      // shown without a copy through the CPU. (Qt opens the same handle the same
+      // way, in UI/Qt/WebContentViewWindows.cpp.)
+      if (auto const *d3d = shared_image_buffer->windows_d3d_handle()) {
+        auto *windows_backend =
+            static_cast<WindowsViewBackend *>(m_backend.get());
+        if (windows_backend->on_d3d_frame_ready(
+                to_handle(d3d->file.fd()), d3d->size.width(),
+                d3d->size.height(),
+                reinterpret_cast<uint64_t>(shared_image_buffer)))
+          return;
+      }
+#endif
+
 #ifndef __APPLE__
 #ifdef USE_VULKAN_DMABUF_IMAGES
       auto *linux_backend = static_cast<LinuxViewBackend *>(m_backend.get());
@@ -3450,9 +3470,16 @@ static bool open_path_with_host(ByteString const &path, bool reveal_in_folder) {
   posix_spawnattr_destroy(&attributes);
   return result == 0;
 }
+#elif defined(_WIN32)
+// The shell opens it with the program the user chose for it, or shows it in
+// Explorer.
+static bool open_path_with_host(ByteString const &path, bool reveal_in_folder) {
+  return !path.is_empty() &&
+         windows_open_path(path.characters(), reveal_in_folder);
+}
 #else
-// Only macOS has a host handler / file manager wired up here; everywhere else
-// the caller falls back to upstream's implementation.
+// Only macOS and Windows have a host handler / file manager wired up here;
+// everywhere else the caller falls back to upstream's implementation.
 static bool open_path_with_host(ByteString const &, bool) { return false; }
 #endif
 
@@ -3847,7 +3874,13 @@ void init_ladybird() {
   if (!current_executable_path.is_error()) {
     auto path = current_executable_path.value();
     auto app_dir = LexicalPath::dirname(path);
+#ifdef _WIN32
+    // On Windows everything is next to the program: the helpers, as
+    // ladybird-render.exe and the like, and the libraries they load.
+    lib_path = app_dir;
+#else
     lib_path = LexicalPath::join(app_dir, "lib"sv).string();
+#endif
 
     // Use share/Lagom in the bundle as resource root
     auto resource_root =
@@ -4282,6 +4315,34 @@ bool acquire_latest_frame(int view_id, const uint8_t **out_pixels,
   *out_generation = frame->generation;
   *out_frame_handle = frame;
   return true;
+}
+
+bool acquire_latest_windows_d3d_frame(int view_id, uint64_t known_buffer_id,
+                                       LadybirdWindowsD3DFrame *out_frame) {
+#ifdef _WIN32
+  if (!out_frame)
+    return false;
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return false;
+
+  WindowsD3DFrameSnapshot snapshot;
+  if (!static_cast<WindowsViewBackend *>(it->second->m_backend.get())
+           ->snapshot_d3d_frame(known_buffer_id, snapshot))
+    return false;
+
+  out_frame->handle = snapshot.handle;
+  out_frame->width = snapshot.width;
+  out_frame->height = snapshot.height;
+  out_frame->buffer_id = snapshot.buffer_id;
+  out_frame->generation = snapshot.generation;
+  return true;
+#else
+  (void)view_id;
+  (void)known_buffer_id;
+  (void)out_frame;
+  return false;
+#endif
 }
 
 void *get_android_hardware_buffer(int view_id) {

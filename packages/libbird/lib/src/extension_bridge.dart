@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:ffi' as ffi;
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
+import 'package:ladybird/src/engine_library.dart';
 
 /// One extension's world in one document: the place a content script runs.
 class ExtensionContextInfo {
@@ -102,9 +102,7 @@ class ExtensionEngineBridge {
   final StreamController<ExtensionInterceptRequest> _intercepts =
       StreamController<ExtensionInterceptRequest>.broadcast();
 
-  late final ffi.DynamicLibrary _library = Platform.isAndroid
-      ? ffi.DynamicLibrary.open('libengine.so')
-      : ffi.DynamicLibrary.process();
+  late final ffi.DynamicLibrary _library = openEngineLibrary();
 
   late final _SetCallbacks _setCallbacks = _library
       .lookupFunction<_SetCallbacksNative, _SetCallbacks>(

@@ -6,7 +6,8 @@ import 'package:flutter/services.dart';
 /// Whether the system sends the web's addresses to this app, and asking it to.
 ///
 /// Every system has its own way: Android asks the user with a question of its
-/// own, macOS likewise, and Linux has no question, only a setting to change.
+/// own, macOS likewise, Linux has no question, only a setting to change, and
+/// Windows sends the user to its settings to choose.
 class DefaultBrowser {
   DefaultBrowser._();
 
@@ -17,7 +18,10 @@ class DefaultBrowser {
 
   /// Whether the system can say, and be asked, at all.
   static bool get isSupported =>
-      Platform.isAndroid || Platform.isMacOS || Platform.isLinux;
+      Platform.isAndroid ||
+      Platform.isMacOS ||
+      Platform.isLinux ||
+      Platform.isWindows;
 
   /// Whether this is the app the system opens web addresses with.
   static Future<bool> isDefault() async {
@@ -30,7 +34,7 @@ class DefaultBrowser {
         return result.exitCode == 0 &&
             result.stdout.toString().trim() == linuxDesktopFile;
       }
-      if (Platform.isAndroid || Platform.isMacOS) {
+      if (Platform.isAndroid || Platform.isMacOS || Platform.isWindows) {
         return await _channel.invokeMethod<bool>('isDefaultBrowser') ?? false;
       }
     } on Object catch (error) {
@@ -54,7 +58,7 @@ class DefaultBrowser {
         }
         return await isDefault();
       }
-      if (Platform.isAndroid || Platform.isMacOS) {
+      if (Platform.isAndroid || Platform.isMacOS || Platform.isWindows) {
         return await _channel.invokeMethod<bool>('requestDefaultBrowser') ??
             false;
       }

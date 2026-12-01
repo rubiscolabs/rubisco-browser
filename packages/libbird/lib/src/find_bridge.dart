@@ -1,8 +1,8 @@
 import 'dart:ffi' as ffi;
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:ladybird/src/engine_library.dart';
 
 /// Where a search of a page stands. [current] counts from zero, and [total]
 /// is -1 while the engine does not know it.
@@ -16,9 +16,7 @@ class LadybirdFind {
 
   static final LadybirdFind instance = LadybirdFind._();
 
-  late final ffi.DynamicLibrary _library = Platform.isAndroid
-      ? ffi.DynamicLibrary.open('libengine.so')
-      : ffi.DynamicLibrary.process();
+  late final ffi.DynamicLibrary _library = openEngineLibrary();
 
   late final _setCallback = _library
       .lookupFunction<
@@ -81,7 +79,9 @@ class LadybirdFind {
     // What was answered was about other words.
     _notifier(viewId).value = null;
     if (!isAvailable) return;
-    using((arena) => _find(viewId, query.toNativeUtf8(allocator: arena).cast()));
+    using(
+      (arena) => _find(viewId, query.toNativeUtf8(allocator: arena).cast()),
+    );
   }
 
   void next(int viewId) {

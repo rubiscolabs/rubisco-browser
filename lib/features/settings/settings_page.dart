@@ -661,14 +661,28 @@ class _DefaultBrowserRow extends StatefulWidget {
   State<_DefaultBrowserRow> createState() => _DefaultBrowserRowState();
 }
 
-class _DefaultBrowserRowState extends State<_DefaultBrowserRow> {
+class _DefaultBrowserRowState extends State<_DefaultBrowserRow>
+    with WidgetsBindingObserver {
   bool? _isDefault;
   bool _asking = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _refresh();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Windows has the user choose in its settings, and then come back here.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refresh();
   }
 
   Future<void> _refresh() async {

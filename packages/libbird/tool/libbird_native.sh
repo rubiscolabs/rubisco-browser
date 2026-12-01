@@ -16,7 +16,7 @@
 #                                               helpers under <root> find each
 #                                               other wherever <root> is
 #
-# Platforms: macos-arm64, android-arm64-v8a, linux-x64.
+# Platforms: macos-arm64, android-arm64-v8a, linux-x64, windows-x64.
 #
 # The mode comes from, in this order:
 #   1. the LIBBIRD_NATIVE_MODE environment variable,
@@ -100,8 +100,8 @@ sha256_of_stdin() {
 
 validate_platform() {
   case "$1" in
-    macos-arm64 | android-arm64-v8a | linux-x64) ;;
-    *) die "unknown platform '$1' (expected macos-arm64, android-arm64-v8a or linux-x64)" ;;
+    macos-arm64 | android-arm64-v8a | linux-x64 | windows-x64) ;;
+    *) die "unknown platform '$1' (expected macos-arm64, android-arm64-v8a, linux-x64 or windows-x64)" ;;
   esac
 }
 
@@ -138,7 +138,7 @@ native_fingerprint() {
 # files) cannot make its fingerprint differ from CI's. Without git, as when the
 # package comes from pub.dev, it is what is there.
 fingerprint_files() {
-  local paths=(cpp android/src/main/cpp android/CMakeLists.txt macos/ladybird.podspec)
+  local paths=(cpp android/src/main/cpp android/CMakeLists.txt macos/ladybird.podspec windows/CMakeLists.txt)
   if git -C "${PACKAGE_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git -C "${PACKAGE_ROOT}" ls-files --cached --others --exclude-standard -- "${paths[@]}"
   else
@@ -251,6 +251,9 @@ required_entries() {
       ;;
     linux-x64)
       echo "lib/libengine.so libexec/ladybird-render libexec/ladybird-net share/Lagom"
+      ;;
+    windows-x64)
+      echo "engine.dll engine.lib ladybird-render.exe ladybird-net.exe share/Lagom"
       ;;
   esac
 }
@@ -447,6 +450,33 @@ package_linux_stage() {
   relocate_linux "${stage}"
 }
 
+# <build_dir> is where cpp/CMakeLists.txt was built, which holds the engine and
+# the library to link the plugin against. On Windows everything is flat, as the
+# app is: Ladybird's own build puts its programs, and the libraries they load,
+# in one directory.
+package_windows_stage() {
+  local build_dir="$1" stage="$2"
+  local ladybird_dir="${LIBBIRD_LADYBIRD_DIR:-${PACKAGE_ROOT}/third_party/ladybird}"
+  local release="${ladybird_dir}/Build/release"
+
+  [[ -f "${build_dir}/engine.dll" ]] || die "no engine.dll in ${build_dir}"
+  [[ -f "${build_dir}/engine.lib" ]] || die "no engine.lib in ${build_dir}"
+  [[ -d "${release}/bin" ]] || die "no bin in ${release}"
+  [[ -d "${release}/share" ]] || die "no share in ${release}"
+
+  cp "${build_dir}/engine.dll" "${build_dir}/engine.lib" "${stage}/"
+  local file
+  for file in "${release}"/bin/*.dll "${release}"/bin/ladybird-*.exe; do
+    [[ -e "${file}" ]] || continue
+    case "$(basename "${file}")" in
+      # The Qt browser is not what this is for.
+      Qt6*.dll) continue ;;
+    esac
+    cp "${file}" "${stage}/"
+  done
+  cp -R "${release}/share" "${stage}/share"
+}
+
 package_artifact() {
   local platform="$1" source="$2" out_dir="$3"
   validate_platform "${platform}"
@@ -460,11 +490,13 @@ package_artifact() {
   TEMP_DIRS+=("${manifest_dir}")
 
   local root="${source}"
-  if [[ "${platform}" == android-arm64-v8a || "${platform}" == linux-x64 ]]; then
+  if [[ "${platform}" == android-arm64-v8a || "${platform}" == linux-x64 || "${platform}" == windows-x64 ]]; then
     stage="$(mktemp -d)"
     TEMP_DIRS+=("${stage}")
     if [[ "${platform}" == linux-x64 ]]; then
       package_linux_stage "${source}" "${stage}"
+    elif [[ "${platform}" == windows-x64 ]]; then
+      package_windows_stage "${source}" "${stage}"
     else
       package_android_stage "${source}" "${stage}"
     fi

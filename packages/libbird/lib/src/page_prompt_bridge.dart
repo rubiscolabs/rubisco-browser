@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:ffi' as ffi;
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:ladybird/src/engine_library.dart';
 
 typedef _PromptNative =
     ffi.Void Function(ffi.Uint64, ffi.Int, ffi.Pointer<ffi.Char>);
@@ -37,9 +37,7 @@ class LadybirdPagePrompts {
 
   static final LadybirdPagePrompts instance = LadybirdPagePrompts._();
 
-  late final ffi.DynamicLibrary _library = Platform.isAndroid
-      ? ffi.DynamicLibrary.open('libengine.so')
-      : ffi.DynamicLibrary.process();
+  late final ffi.DynamicLibrary _library = openEngineLibrary();
 
   ffi.NativeCallable<_PromptNative>? _callable;
 

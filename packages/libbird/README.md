@@ -96,6 +96,44 @@ The ABI is positional, so an engine change that renumbers an event type (Ladybir
 scrolling with no compile error. `engine.h` therefore defines its own event-type names and
 `engine.cpp` maps them onto the engine's, and this check catches the rest.
 
+## Windows (experimental, untested)
+
+Windows is written but has never been built or run. It shows the engine's frames
+without copying them through the CPU: Ladybird's compositor draws into Direct3D
+textures it shares by handle, `engine.cpp` hands the handle to the plugin
+(`acquire_latest_windows_d3d_frame`), and the plugin (`windows/ladybird_texture.cpp`)
+opens it on the Direct3D 11 device that Flutter's renderer (ANGLE) uses, found
+from Flutter's render thread. Flutter then draws the texture as it is.
+
+Building, in an "x64 Native Tools Command Prompt for VS" with the C++ Clang tools,
+Git for Windows, Python, Rust, CMake and Ninja:
+
+1. `cd packages\libbird\third_party\ladybird` and `py Meta\ladybird.py build`.
+   (Or set `LIBBIRD_BUILD_LADYBIRD=1` and let the engine's CMake do it.)
+2. `flutter build windows` (or `flutter run -d windows`) from the app, in the same
+   prompt. The engine is compiled by `clang-cl` as an external project of
+   `windows/CMakeLists.txt`; the plugin and the app by Visual Studio's compiler.
+   With `LIBBIRD_NATIVE_MODE=prebuilt` or `auto` the copy CI built is unpacked
+   instead (the "Native artifacts" workflow has a Windows job).
+
+If a page shows nothing:
+
+- Look for `[ladybird][windows]` lines in the console (or in DebugView).
+  "ANGLE's Direct3D 11 device could not be found" means the render thread could
+  not reach ANGLE's device; "Opening the engine's shared texture failed" means
+  the handle could not be opened on it.
+- `LADYBIRD_WINDOWS_FRAME_MODE=copy` copies each frame into a texture of the
+  plugin's own, on the same device. If that works and the default does not,
+  ANGLE does not accept the engine's texture as it is.
+- With two GPUs, the compositor uses the first adapter that supports Direct3D 12
+  (the one `QT_D3D_ADAPTER_INDEX` names for the UI), which may not be the one
+  Flutter draws with; textures cannot be shared across adapters.
+
+The app is one instance: starting it again hands its links to the running one
+(`RUBISCO_NEW_INSTANCE=1` starts one of its own). "Default browser" in the
+settings lists the app among the browsers Windows offers and opens Windows'
+settings, where the user chooses it.
+
 ## What is supported
 - Launching a browser window on MacOS
 - Basic navigation

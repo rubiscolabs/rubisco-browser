@@ -14,6 +14,7 @@ String? _nativePlatform(BuildInput input) {
     if (os == 'macos' && architecture == 'arm64') return 'macos-arm64';
     if (os == 'android' && architecture == 'arm64') return 'android-arm64-v8a';
     if (os == 'linux' && architecture == 'x64') return 'linux-x64';
+    if (os == 'windows' && architecture == 'x64') return 'windows-x64';
   } catch (_) {
     // The build does not say what it is for; compiling is the safe reading.
   }
@@ -22,6 +23,15 @@ String? _nativePlatform(BuildInput input) {
 
 Future<void> main(List<String> args) async {
   await build(args, (input, output) async {
+    // On Windows the plugin's own CMake file does all of this, with the bash of
+    // Git for Windows, which is not the one `bash` finds by itself there.
+    if (Platform.isWindows) {
+      stdout.writeln(
+        'libbird: the Windows build prepares its native code in CMake.',
+      );
+      return;
+    }
+
     final packageRoot = Directory.fromUri(input.packageRoot);
     final bootstrapScript = File(
       '${packageRoot.path}/tool/ensure_ladybird_source.sh',

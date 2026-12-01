@@ -1,7 +1,7 @@
 name: Native artifacts
 
-# Builds libbird's native code (Ladybird and the engine) for macOS, Android and
-# Linux and attaches it to the release `libbird-native-<fingerprint>`, where
+# Builds libbird's native code (Ladybird and the engine) for macOS, Android,
+# Linux and Windows and attaches it to the release `libbird-native-<fingerprint>`, where
 # LIBBIRD_NATIVE_MODE=prebuilt and =auto fetch it from instead of compiling it
 # (see "Native builds" in packages/libbird/README.md).
 #
@@ -18,6 +18,7 @@ on:
       - 'packages/libbird/android/CMakeLists.txt'
       - 'packages/libbird/android/src/main/cpp/**'
       - 'packages/libbird/macos/ladybird.podspec'
+      - 'packages/libbird/windows/CMakeLists.txt'
       - 'packages/libbird/third_party/ladybird.version'
       - 'packages/libbird/tool/libbird_native.sh'
       - '.github/workflows/native-artifacts.yml'
@@ -26,7 +27,7 @@ on:
       platforms:
         description: Which platforms to build
         type: choice
-        options: [all, macos, android, linux]
+        options: [all, macos, android, linux, windows]
         default: all
       force:
         description: Rebuild a platform even if the release already has its artifact
@@ -57,9 +58,11 @@ jobs:
       macos_asset: ${{ steps.plan.outputs.macos_asset }}
       android_asset: ${{ steps.plan.outputs.android_asset }}
       linux_asset: ${{ steps.plan.outputs.linux_asset }}
+      windows_asset: ${{ steps.plan.outputs.windows_asset }}
       build_macos: ${{ steps.plan.outputs.build_macos }}
       build_android: ${{ steps.plan.outputs.build_android }}
       build_linux: ${{ steps.plan.outputs.build_linux }}
+      build_windows: ${{ steps.plan.outputs.build_windows }}
     steps:
       - uses: actions/checkout@v7.0.1
 
@@ -76,6 +79,7 @@ jobs:
           MACOS_ASSET=$(bash "$NATIVE_TOOL" asset-name macos-arm64)
           ANDROID_ASSET=$(bash "$NATIVE_TOOL" asset-name android-arm64-v8a)
           LINUX_ASSET=$(bash "$NATIVE_TOOL" asset-name linux-x64)
+          WINDOWS_ASSET=$(bash "$NATIVE_TOOL" asset-name windows-x64)
 
           # The assets the release has, if it exists yet.
           EXISTING=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" \
@@ -94,6 +98,7 @@ jobs:
           BUILD_MACOS=$(wanted macos "$MACOS_ASSET")
           BUILD_ANDROID=$(wanted android "$ANDROID_ASSET")
           BUILD_LINUX=$(wanted linux "$LINUX_ASSET")
+          BUILD_WINDOWS=$(wanted windows "$WINDOWS_ASSET")
 
           {
             echo "fingerprint=$FINGERPRINT"
@@ -101,9 +106,11 @@ jobs:
             echo "macos_asset=$MACOS_ASSET"
             echo "android_asset=$ANDROID_ASSET"
             echo "linux_asset=$LINUX_ASSET"
+            echo "windows_asset=$WINDOWS_ASSET"
             echo "build_macos=$BUILD_MACOS"
             echo "build_android=$BUILD_ANDROID"
             echo "build_linux=$BUILD_LINUX"
+            echo "build_windows=$BUILD_WINDOWS"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -116,6 +123,7 @@ jobs:
             echo "| macOS arm64 | $BUILD_MACOS |"
             echo "| Android arm64-v8a | $BUILD_ANDROID |"
             echo "| Linux x64 | $BUILD_LINUX |"
+            echo "| Windows x64 | $BUILD_WINDOWS |"
           } >> "$GITHUB_STEP_SUMMARY"
 
   macos:
@@ -522,12 +530,106 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  windows:
+    needs: plan
+    if: needs.plan.outputs.build_windows == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 360
+    defaults:
+      run:
+        shell: bash
+    env:
+      # A copy has to run on CPUs other than the runner's.
+      LADYBIRD_BASELINE_CPU_TARGET: 'ON'
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Ladybird's Windows build is compiled by clang-cl, in the environment of
+      # a Visual Studio command prompt, which every later step of the job has.
+      - uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Install tools
+        run: |
+          choco install pkgconfiglite ninja -y --no-progress
+          clang-cl --version
+
+      - name: Fetch Ladybird source
+        run: bash packages/libbird/tool/ensure_ladybird_source.sh
+
+      - name: Install Rust toolchain pinned by Ladybird
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: |
+          CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup default "$CHANNEL"
+          cargo --version
+
+      - name: Restore caches
+        uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: native-windows-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
+          restore-keys: |
+            native-windows-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
+            native-windows-
+
+      - name: Build Ladybird
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: py Meta/ladybird.py build
+
+      # What the Windows plugin's CMake file does in an app build.
+      - name: Build the engine
+        run: |
+          cmake -S packages/libbird/cpp -B packages/libbird/cpp/build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
+          cmake --build packages/libbird/cpp/build
+
+      - name: Save caches
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: native-windows-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
+
+      - name: Upload native build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-logs-windows
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/*.log
+            ${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ARCHIVE=$(bash "$NATIVE_TOOL" package windows-x64 packages/libbird/cpp/build dist)
+          test "$(basename "$ARCHIVE")" = "${{ needs.plan.outputs.windows_asset }}"
+          ls -lh dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libbird-native-windows
+          path: dist/*
+          if-no-files-found: error
+
   # Attaches whatever was built to the release for this fingerprint, creating it
   # if need be. A platform that failed does not hold back one that did: lookups
   # are per platform, so a release with only one of them is a fine release.
   publish:
-    needs: [plan, macos, android, linux]
-    if: ${{ !cancelled() && (needs.macos.result == 'success' || needs.android.result == 'success' || needs.linux.result == 'success') }}
+    needs: [plan, macos, android, linux, windows]
+    if: ${{ !cancelled() && (needs.macos.result == 'success' || needs.android.result == 'success' || needs.linux.result == 'success' || needs.windows.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

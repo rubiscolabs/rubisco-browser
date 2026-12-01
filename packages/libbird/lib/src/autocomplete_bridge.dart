@@ -1,9 +1,9 @@
 import 'dart:convert';
 import 'dart:ffi' as ffi;
-import 'dart:io';
 
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart';
+import 'package:ladybird/src/engine_library.dart';
 
 typedef _ResultNative =
     ffi.Void Function(ffi.Int, ffi.Uint64, ffi.Pointer<ffi.Char>, ffi.Bool);
@@ -65,9 +65,7 @@ class LadybirdSuggestions {
 
   static final LadybirdSuggestions instance = LadybirdSuggestions._();
 
-  late final ffi.DynamicLibrary _library = Platform.isAndroid
-      ? ffi.DynamicLibrary.open('libengine.so')
-      : ffi.DynamicLibrary.process();
+  late final ffi.DynamicLibrary _library = openEngineLibrary();
 
   late final _setCallback = _library
       .lookupFunction<
