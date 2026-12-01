@@ -290,6 +290,7 @@ class BrowserOmnibox extends _$BrowserOmnibox {
   }
 
   static const int _maxRows = 8;
+  static const int _maxRemoteRows = 4;
 
   /// The rows for [typed], led by the one Enter would take: an address that
   /// completes it if [complete] allows one and one does, else what was typed,
@@ -298,6 +299,7 @@ class BrowserOmnibox extends _$BrowserOmnibox {
     LadybirdController controller,
     String typed, {
     required bool complete,
+    List<OmniboxSuggestion> remote = const [],
   }) {
     final query = typed.trim();
     if (query.isEmpty) return const OmniboxProposal([], null);
@@ -350,13 +352,60 @@ class BrowserOmnibox extends _$BrowserOmnibox {
       lead = isLikelyUrl(query) ? address(normalizeUrl(query)) : search;
     }
 
-    return OmniboxProposal(
-      [
-        lead,
-        if (!identical(lead, search)) search,
-        ...others.where((other) => other.value != lead.value),
-      ].take(_maxRows).toList(growable: false),
-      completion,
-    );
+    final local = [
+      lead,
+      if (!identical(lead, search)) search,
+      ...others.where((other) => other.value != lead.value),
+    ];
+    // What the search engine suggests goes after what is known here, and some
+    // of the rows are kept for it, so that a long history does not hide it.
+    final known = {for (final row in local) row.value.toLowerCase()};
+    final suggested = [
+      for (final row in remote)
+        if (known.add(row.value.toLowerCase())) row,
+    ].take(_maxRemoteRows).toList(growable: false);
+    return OmniboxProposal([
+      ...local.take(_maxRows - suggested.length),
+      ...suggested,
+    ], completion);
+  }
+
+  /// The rows for what the search engine suggested for [typed]: the words to
+  /// search for, and the addresses it knows of.
+  static List<OmniboxSuggestion> remoteRows(
+    List<LadybirdSuggestion> suggestions,
+    String typed,
+  ) {
+    final typedLower = typed.trim().toLowerCase();
+    return [
+      for (final suggestion in suggestions)
+        if (suggestion.isRemote &&
+            !suggestion.isVerbatim &&
+            suggestion.text.toLowerCase() != typedLower)
+          suggestion.source == 'remoteUrl'
+              ? OmniboxSuggestion(
+                  type: OmniboxSuggestionType.address,
+                  title: '',
+                  value: suggestion.text,
+                )
+              : OmniboxSuggestion(
+                  type: OmniboxSuggestionType.searchQuery,
+                  title: suggestion.display,
+                  value: suggestion.text,
+                ),
+    ];
+  }
+
+  /// What is kept of the rows from before the text changed, until the search
+  /// engine has answered for the new text: those that still fit it.
+  static List<OmniboxSuggestion> remoteRowsStillFitting(
+    List<OmniboxSuggestion> rows,
+    String typed,
+  ) {
+    final text = typed.trim().toLowerCase();
+    return [
+      for (final row in rows)
+        if (row.value.toLowerCase().startsWith(text)) row,
+    ];
   }
 }

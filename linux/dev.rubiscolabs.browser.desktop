@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Rubisco Browser
+GenericName=Web Browser
+Comment=Browse the web
+# The path of the program is the packager's to put in, as is the icon's name.
+Exec=rubisco_browser %U
+Icon=dev.rubiscolabs.browser
+Terminal=false
+StartupWMClass=dev.rubiscolabs.browser
+Categories=Network;WebBrowser;
+# What makes it a browser to the system: it opens web addresses and pages.
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;

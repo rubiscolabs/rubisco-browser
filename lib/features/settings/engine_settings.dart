@@ -61,6 +61,11 @@ class EngineSettings {
   /// The chosen engine's name, or null when the engine's default is used.
   String? get searchEngineName => _string(['searchEngine', 'engine']);
 
+  /// Whether the address bar asks the search engine what to suggest, which
+  /// tells it what is typed. Off until the user turns it on.
+  bool get searchSuggestions =>
+      _bool(['searchEngine', 'suggestions'], fallback: false);
+
   List<EngineSearchEngine> get customSearchEngines {
     final custom = _value(['searchEngine', 'custom']);
     if (custom is! List) return const [];
@@ -79,8 +84,7 @@ class EngineSettings {
   // Browsing
 
   /// `allow-audio-and-video`, `block-audio` or `block-audio-and-video`.
-  String get autoplayPolicy =>
-      _string(['autoplay', 'policy']) ?? 'block-audio';
+  String get autoplayPolicy => _string(['autoplay', 'policy']) ?? 'block-audio';
 
   bool get autoscroll =>
       _bool(['browsingBehavior', 'enableAutoscroll'], fallback: true);
@@ -93,8 +97,7 @@ class EngineSettings {
   double get defaultZoomLevelFactor =>
       _number(['content', 'defaultZoomLevelFactor'])?.toDouble() ?? 1.0;
 
-  bool get forceDark =>
-      _bool(['content', 'enableForceDark'], fallback: false);
+  bool get forceDark => _bool(['content', 'enableForceDark'], fallback: false);
 
   // Privacy
 

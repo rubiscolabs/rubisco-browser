@@ -92,6 +92,14 @@
 #include <LibWebView/SearchEngine.h>
 #include <LibWebView/Settings.h>
 #include <LibWebView/URL.h>
+#include <LibWebView/Autocomplete.h>
+#include <LibWebView/AutocompleteService.h>
+#include <LibWebView/TabIndicators.h>
+#include <LibWebView/Utilities.h>
+#include <LibHTTP/HeaderList.h>
+#include <LibRequests/Request.h>
+#include <LibRequests/RequestClient.h>
+#include <LibWebCommon/Loader/UserAgent.h>
 #include <LibWebView/ViewImplementation.h>
 #include <LibWebView/WebContentPage.h>
 #include <LibWebView/WebUI.h>
@@ -119,6 +127,9 @@ static bool g_engine_ready = false;
 // reads these stores through the favicon lookup below) use them.
 static AK::OwnPtr<WebView::FaviconStore> g_favicon_store;
 static AK::OwnPtr<WebView::HistoryStore> g_history_store;
+// Whether the History database was opened, and so has a folder for the
+// omnibox to read it from on a thread of its own.
+static bool g_history_is_persistent = false;
 
 static void create_engine_stores() {
   auto const &paths = WebView::Application::profile().paths();
@@ -151,6 +162,7 @@ static void create_engine_stores() {
 
     g_favicon_store = TRY(WebView::FaviconStore::create(database));
     g_history_store = TRY(WebView::HistoryStore::create(database));
+    g_history_is_persistent = true;
     return true;
   }();
 
@@ -1062,8 +1074,282 @@ StringView name_of(WebView::PasskeyMessage message) {
   return "securityKeyNotSupported"sv;
 }
 
+// ---------------------------------------------------------------------------
+// Page prompts
+//
+// What a page asks of the user outside of its own contents: the dialogs of
+// alert(), confirm() and prompt(), leaving the page, picking files, a colour or
+// a date, the options of a <select>, and what a form says is wrong with a
+// field. Each goes to the app as a JSON object with a "kind", and waits for the
+// answer the kind asks for. A page whose question nobody can answer is given
+// the answer a user who walked away would, so that it is never left waiting.
+// ---------------------------------------------------------------------------
+
+PagePromptCallback g_page_prompt_callback = nullptr;
+uint64_t g_next_page_prompt_id = 1;
+
+struct OpenPagePrompt {
+  int view_id;
+  // Whether the answer settles the question: a colour picker answers as the
+  // user moves about in it, and the question stays open until the last.
+  Function<bool(JsonObject const &)> answer;
+};
+std::map<uint64_t, OpenPagePrompt> g_page_prompts;
+
+void show_page_prompt(int view_id, JsonObject prompt,
+                      Function<bool(JsonObject const &)> answer = {}) {
+  if (!g_page_prompt_callback)
+    return;
+  auto id = g_next_page_prompt_id++;
+  if (answer)
+    g_page_prompts[id] = {view_id, move(answer)};
+  g_page_prompt_callback(
+      id, view_id, strdup(prompt.serialized().to_byte_string().characters()));
+}
+
+// Takes back what a view asked of the user, as the view goes.
+void dismiss_page_prompts(int view_id) {
+  bool had_any = false;
+  for (auto it = g_page_prompts.begin(); it != g_page_prompts.end();) {
+    if (it->second.view_id == view_id) {
+      it = g_page_prompts.erase(it);
+      had_any = true;
+    } else {
+      ++it;
+    }
+  }
+  if (!had_any || !g_page_prompt_callback)
+    return;
+  JsonObject prompt;
+  prompt.set("kind"sv, "dismiss"sv);
+  show_page_prompt(view_id, move(prompt));
+}
+
+JsonObject select_option_json(Web::HTML::SelectItemOption const &option) {
+  JsonObject object;
+  object.set("type"sv, "option"sv);
+  object.set("id"sv, option.id);
+  object.set("label"sv, option.label.to_utf8());
+  object.set("selected"sv, option.selected);
+  object.set("disabled"sv, option.disabled);
+  return object;
+}
+
+JsonArray select_items_json(Vector<Web::HTML::SelectItem> const &items) {
+  JsonArray result;
+  for (auto const &item : items) {
+    item.visit(
+        [&](Web::HTML::SelectItemOption const &option) {
+          result.must_append(select_option_json(option));
+        },
+        [&](Web::HTML::SelectItemOptionGroup const &group) {
+          JsonObject object;
+          object.set("type"sv, "group"sv);
+          object.set("label"sv, group.label.to_utf8());
+          JsonArray options;
+          for (auto const &option : group.items)
+            options.must_append(select_option_json(option));
+          object.set("items"sv, move(options));
+          result.must_append(move(object));
+        },
+        [&](Web::HTML::SelectItemSeparator const &) {
+          JsonObject object;
+          object.set("type"sv, "separator"sv);
+          result.must_append(move(object));
+        });
+  }
+  return result;
+}
+
+// What an <input type=file> accepts, as the MIME types and extensions of its
+// accept attribute: "image/*" and ".pdf".
+JsonArray file_filter_json(Web::HTML::FileFilter const &filter) {
+  JsonArray accept;
+  for (auto const &entry : filter.filters) {
+    entry.visit(
+        [&](Web::HTML::FileFilter::FileType type) {
+          switch (type) {
+          case Web::HTML::FileFilter::FileType::Audio:
+            accept.must_append(MUST(String::from_utf8("audio/*"sv)));
+            break;
+          case Web::HTML::FileFilter::FileType::Image:
+            accept.must_append(MUST(String::from_utf8("image/*"sv)));
+            break;
+          case Web::HTML::FileFilter::FileType::Video:
+            accept.must_append(MUST(String::from_utf8("video/*"sv)));
+            break;
+          }
+        },
+        [&](Web::HTML::FileFilter::MimeType const &mime) {
+          accept.must_append(mime.value.to_utf8());
+        },
+        [&](Web::HTML::FileFilter::Extension const &extension) {
+          auto value = extension.value.to_utf8();
+          if (value.is_empty())
+            return;
+          accept.must_append(value.bytes_as_string_view().starts_with('.')
+                                 ? value
+                                 : MUST(String::formatted(".{}", value)));
+        });
+  }
+  return accept;
+}
+
+// ---------------------------------------------------------------------------
+// Search suggestions
+//
+// WebView::Autocomplete asks the search engine what to suggest, and the
+// application it is in has to say how a request is made and where the history
+// is. Qt has the Hub make the request, and so does everything the UI asks of
+// the network; here the engine is the UI, and asks the request server itself.
+// ---------------------------------------------------------------------------
+
+AutocompleteResultCallback g_autocomplete_callback = nullptr;
+AK::OwnPtr<WebView::AutocompleteService> g_autocomplete_service;
+
+class EngineAutocompleteHost final : public WebView::AutocompleteHost {
+  AK_ALLOC_WITH_KMALLOC;
+
+public:
+  virtual WebView::AutocompleteService &autocomplete_service() override {
+    return *g_autocomplete_service;
+  }
+
+  virtual WebView::Settings &autocomplete_settings() override {
+    return WebView::Application::settings();
+  }
+
+  virtual void resolve_external_url_handler(
+      URL::URL const &url,
+      WebView::ExternalURLHandlerCallback callback) const override {
+    WebView::Application::the().resolve_external_url_handler(
+        url, move(callback));
+  }
+
+  virtual Function<void()> fetch_remote_suggestions(
+      WebView::SearchEngine const &engine, String const &query,
+      WebView::IsPrivate is_private,
+      Function<void(RemoteResponse)> on_response) override {
+    auto finish = std::make_shared<Function<void(RemoteResponse)>>(
+        move(on_response));
+    auto cancelled = std::make_shared<bool>(false);
+
+    // The answer never comes before this returns, so the caller has the means
+    // to cancel it by then.
+    auto fail = [finish, cancelled] {
+      Core::deferred_invoke([finish, cancelled] {
+        if (!*cancelled)
+          (*finish)({.had_network_error = true});
+      });
+      return Function<void()>([cancelled] { *cancelled = true; });
+    };
+
+    auto url = engine.suggestions_url_for_query(query);
+    if (!url.has_value())
+      return fail();
+
+    auto headers = HTTP::HeaderList::create();
+    headers->set({"User-Agent"sv, Web::default_user_agent});
+
+    RefPtr<Requests::Request> request;
+    if (auto client = WebView::Application::request_server_client(is_private);
+        !client.is_error())
+      request = client.value()->start_request(
+          "GET"sv, *url, HTTP::Cookie::SameSiteContext::same_site(), *headers,
+          {}, HTTP::CacheMode::Default,
+          HTTP::Cookie::IncludeCredentials::Yes);
+    if (!request)
+      return fail();
+
+    auto id = m_next_request_id++;
+    request->set_buffered_request_finished_callback(
+        [this, id, finish, cancelled](
+            u64, Requests::RequestTimingInfo const &,
+            Optional<Requests::NetworkError> const &network_error,
+            NonnullRefPtr<HTTP::HeaderList> response_headers,
+            Optional<u32> response_code, Optional<String> const &,
+            Requests::CacheState, Core::ImmutableBytes payload) {
+          if (!*cancelled)
+            (*finish)({
+                .had_network_error = network_error.has_value(),
+                .response_code = response_code,
+                .content_type = response_headers->get("Content-Type"sv),
+                .body = MUST(ByteBuffer::copy(payload.bytes())),
+            });
+          // A request cannot be destroyed from inside its own callback.
+          Core::deferred_invoke([this, id] { m_requests.erase(id); });
+        });
+    m_requests.insert({id, request.release_nonnull()});
+
+    return [this, id, cancelled] {
+      *cancelled = true;
+      auto it = m_requests.find(id);
+      if (it == m_requests.end())
+        return;
+      auto request = it->second;
+      m_requests.erase(it);
+      request->stop();
+    };
+  }
+
+private:
+  std::map<uint64_t, NonnullRefPtr<Requests::Request>> m_requests;
+  uint64_t m_next_request_id = 1;
+};
+
+AK::OwnPtr<EngineAutocompleteHost> g_autocomplete_host;
+// One for each view that has asked, as each omnibox has its own.
+std::map<int, AK::OwnPtr<WebView::Autocomplete>> g_autocompletes;
+
+StringView name_of(WebView::AutocompleteSuggestionSource source) {
+  switch (source) {
+  case WebView::AutocompleteSuggestionSource::LiteralURL:
+    return "literalUrl"sv;
+  case WebView::AutocompleteSuggestionSource::WebUI:
+    return "webUi"sv;
+  case WebView::AutocompleteSuggestionSource::History:
+    return "history"sv;
+  case WebView::AutocompleteSuggestionSource::Bookmark:
+    return "bookmark"sv;
+  case WebView::AutocompleteSuggestionSource::Adaptive:
+    return "adaptive"sv;
+  case WebView::AutocompleteSuggestionSource::Search:
+    return "search"sv;
+  case WebView::AutocompleteSuggestionSource::RemoteURL:
+    return "remoteUrl"sv;
+  case WebView::AutocompleteSuggestionSource::ChooseSearchEngine:
+    return "chooseSearchEngine"sv;
+  }
+  return "search"sv;
+}
+
+JsonObject suggestion_json(WebView::AutocompleteSuggestion const &suggestion) {
+  JsonObject object;
+  object.set("source"sv, name_of(suggestion.source));
+  object.set("text"sv, suggestion.text);
+  object.set("display"sv,
+             WebView::autocomplete_suggestion_display_text(suggestion));
+  if (suggestion.title.has_value())
+    object.set("title"sv, *suggestion.title);
+  if (suggestion.subtitle.has_value())
+    object.set("subtitle"sv, *suggestion.subtitle);
+  object.set("isVerbatim"sv, suggestion.is_verbatim);
+  object.set("relevance"sv, suggestion.relevance);
+  return object;
+}
+
 } // namespace
 
+// The omnibox reads the history on a thread of its own, with a connection of
+// its own, and so is given the folder the database is in.
+static void create_engine_autocomplete() {
+  Optional<ByteString> history_directory;
+  if (g_history_is_persistent)
+    history_directory = WebView::Application::profile().paths().data;
+  g_autocomplete_service = make<WebView::AutocompleteService>(
+      Core::EventLoop::current(), move(history_directory));
+  g_autocomplete_host = make<EngineAutocompleteHost>();
+}
 
 class FlutterViewImpl final : public WebView::ViewImplementation {
   AK_ALLOC_WITH_KMALLOC;
@@ -1134,6 +1420,7 @@ public:
   InputCaretRectChangeCallback m_input_caret_rect_change_callback = nullptr;
   FullscreenChangeCallback m_fullscreen_change_callback = nullptr;
   CrashStateCallback m_crash_state_callback = nullptr;
+  TabIndicatorCallback m_tab_indicator_callback = nullptr;
   UnhandledKeyCallback m_unhandled_key_callback = nullptr;
   PointerLockCallback m_pointer_lock_callback = nullptr;
   // Where the pointer last was, and while it is locked where it was taken and
@@ -2166,6 +2453,8 @@ public:
     };
 
     set_up_passkey_prompts();
+    set_up_page_prompts();
+    set_up_tab_indicators();
 
     // The keys the page had no use for come back, for the browser's shortcuts.
     on_finish_handling_key_event = [this](Web::KeyEvent const &event) {
@@ -2395,6 +2684,7 @@ public:
       m_input_caret_rect_change_callback = nullptr;
       m_fullscreen_change_callback = nullptr;
       m_crash_state_callback = nullptr;
+      m_tab_indicator_callback = nullptr;
       m_unhandled_key_callback = nullptr;
       m_pointer_lock_callback = nullptr;
       m_navigation_history_change_callback = nullptr;
@@ -2665,7 +2955,10 @@ public:
                           code_point != 0});
   }
 
-  virtual ~FlutterViewImpl() { dismiss_passkey_prompts(m_view_id); }
+  virtual ~FlutterViewImpl() {
+    dismiss_passkey_prompts(m_view_id);
+    dismiss_page_prompts(m_view_id);
+  }
 
   // What a passkey ceremony in this view asks of the user is the app's to ask.
   void set_up_passkey_prompts() {
@@ -2747,6 +3040,207 @@ public:
       prompt.set("message"sv, name_of(message));
       prompt.set("rpId"sv, rp_id);
       show_passkey_prompt(m_view_id, prompt);
+    };
+  }
+
+  // What a page asks of the user is the app's to ask: see "Page prompts".
+  void set_up_page_prompts() {
+    on_request_alert = [this](Utf16String const &message) {
+      if (!g_page_prompt_callback) {
+        alert_closed();
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "alert"sv);
+      prompt.set("message"sv, message.to_utf8());
+      show_page_prompt(m_view_id, move(prompt), [this](JsonObject const &) {
+        alert_closed();
+        return true;
+      });
+    };
+
+    on_request_confirm = [this](Utf16String const &message) {
+      if (!g_page_prompt_callback) {
+        confirm_closed(false);
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "confirm"sv);
+      prompt.set("message"sv, message.to_utf8());
+      show_page_prompt(m_view_id, move(prompt),
+                       [this](JsonObject const &answer) {
+                         confirm_closed(
+                             answer.get_bool("accepted"sv).value_or(false));
+                         return true;
+                       });
+    };
+
+    on_request_prompt = [this](Utf16String const &message,
+                               Utf16String const &default_) {
+      if (!g_page_prompt_callback) {
+        prompt_closed({});
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "prompt"sv);
+      prompt.set("message"sv, message.to_utf8());
+      prompt.set("default"sv, default_.to_utf8());
+      show_page_prompt(
+          m_view_id, move(prompt), [this](JsonObject const &answer) {
+            if (auto value = answer.get_string("value"sv); value.has_value())
+              prompt_closed(Utf16String::from_utf8(*value));
+            else
+              prompt_closed({});
+            return true;
+          });
+    };
+
+    // A page that is left with no answer is left.
+    on_request_before_unload = [this](String const &,
+                                      Function<void(bool)> on_complete) {
+      if (!g_page_prompt_callback) {
+        on_complete(true);
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "beforeunload"sv);
+      show_page_prompt(m_view_id, move(prompt),
+                       [on_complete = move(on_complete)](
+                           JsonObject const &answer) mutable {
+                         on_complete(
+                             answer.get_bool("accepted"sv).value_or(true));
+                         return true;
+                       });
+    };
+
+    on_request_file_picker = [this](Web::HTML::FileFilter const &filter,
+                                    Web::HTML::AllowMultipleFiles multiple) {
+      if (!g_page_prompt_callback) {
+        file_picker_closed({});
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "file"sv);
+      prompt.set("multiple"sv, multiple == Web::HTML::AllowMultipleFiles::Yes);
+      prompt.set("accept"sv, file_filter_json(filter));
+      show_page_prompt(
+          m_view_id, move(prompt), [this](JsonObject const &answer) {
+            Vector<Web::HTML::SelectedFile> files;
+            if (auto paths = answer.get_array("paths"sv); paths.has_value()) {
+              paths->for_each([&](JsonValue const &path) {
+                if (!path.is_string())
+                  return;
+                auto file = WebView::create_selected_file(
+                    path.as_string().to_byte_string());
+                if (file.is_error())
+                  warnln("Unable to open file {}: {}", path.as_string(),
+                         file.error());
+                else
+                  files.append(file.release_value());
+              });
+            }
+            file_picker_closed(move(files));
+            return true;
+          });
+    };
+
+    on_request_select_dropdown = [this](Gfx::IntPoint position,
+                                        i32 minimum_width,
+                                        Vector<Web::HTML::SelectItem> items) {
+      if (!g_page_prompt_callback) {
+        select_dropdown_closed({});
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "select"sv);
+      // In device pixels from the top left of the page, as everything the
+      // engine is given of the view is.
+      prompt.set("x"sv, position.x());
+      prompt.set("y"sv, position.y());
+      prompt.set("minWidth"sv, minimum_width);
+      prompt.set("items"sv, select_items_json(items));
+      show_page_prompt(m_view_id, move(prompt),
+                       [this](JsonObject const &answer) {
+                         select_dropdown_closed(answer.get_u32("id"sv));
+                         return true;
+                       });
+    };
+
+    on_request_color_picker = [this](Color current_color) {
+      if (!g_page_prompt_callback) {
+        color_picker_update({}, Web::HTML::ColorPickerUpdateState::Closed);
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "color"sv);
+      prompt.set("color"sv, current_color.to_string_without_alpha());
+      show_page_prompt(
+          m_view_id, move(prompt), [this](JsonObject const &answer) {
+            Optional<Color> color;
+            if (auto text = answer.get_string("color"sv); text.has_value())
+              color = Color::from_string(text->bytes_as_string_view());
+            // The page follows the colour as it is picked, and the question
+            // stays open until the user is done with it.
+            bool done = answer.get_bool("done"sv).value_or(true);
+            color_picker_update(color,
+                                done
+                                    ? Web::HTML::ColorPickerUpdateState::Closed
+                                    : Web::HTML::ColorPickerUpdateState::Update);
+            return done;
+          });
+    };
+
+    on_request_date_picker = [this](Utf16String const &input_type,
+                                    Utf16String const &value,
+                                    Utf16String const &minimum,
+                                    Utf16String const &maximum) {
+      if (!g_page_prompt_callback) {
+        date_picker_closed({});
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "date"sv);
+      prompt.set("inputType"sv, input_type.to_utf8());
+      prompt.set("value"sv, value.to_utf8());
+      prompt.set("min"sv, minimum.to_utf8());
+      prompt.set("max"sv, maximum.to_utf8());
+      show_page_prompt(
+          m_view_id, move(prompt), [this](JsonObject const &answer) {
+            if (auto picked = answer.get_string("value"sv); picked.has_value())
+              date_picker_closed(Utf16String::from_utf8(*picked));
+            else
+              date_picker_closed({});
+            return true;
+          });
+    };
+
+    // What a form says is wrong with a field, shown where the field is. It
+    // asks for no answer.
+    on_show_validation_message = [this](Gfx::IntPoint position,
+                                        Utf16String const &message) {
+      if (!g_page_prompt_callback)
+        return;
+      JsonObject prompt;
+      prompt.set("kind"sv, "validation"sv);
+      prompt.set("x"sv, position.x());
+      prompt.set("y"sv, position.y());
+      prompt.set("message"sv, message.to_utf8());
+      show_page_prompt(m_view_id, move(prompt));
+    };
+  }
+
+  // Whether the tab plays audio, and whether it uses the location, the
+  // microphone or the camera, for the tab's strip.
+  void set_up_tab_indicators() {
+    on_tab_indicator_change = [this](WebView::TabIndicator indicator,
+                                     bool visible) {
+      TabIndicatorCallback callback = nullptr;
+      {
+        std::lock_guard lock(m_info_mutex);
+        callback = m_tab_indicator_callback;
+      }
+      if (callback)
+        callback(m_view_id, static_cast<int>(indicator), visible);
     };
   }
 
@@ -3269,6 +3763,9 @@ static void forget_embedder_callbacks() {
   g_picture_in_picture_callback = nullptr;
   g_picture_in_picture_availability_callback = nullptr;
   g_find_in_page_callback = nullptr;
+  g_page_prompt_callback = nullptr;
+  g_page_prompts.clear();
+  g_autocomplete_callback = nullptr;
   g_devtools_inspect_callback = nullptr;
 
   auto &bridge = WebView::ExtensionBridge::the();
@@ -3303,6 +3800,9 @@ static void shut_down_engine() {
   WebView::PictureInPictureManager::the().destroy_all_windows();
   while (!g_web_views.empty())
     destroy_web_view(g_web_views.begin()->first);
+  g_autocompletes.clear();
+  g_autocomplete_host = nullptr;
+  g_autocomplete_service = nullptr;
   g_history_store = nullptr;
   g_favicon_store = nullptr;
 
@@ -3380,6 +3880,7 @@ void init_ladybird() {
   }
   s_app = app.release_value();
   create_engine_stores();
+  create_engine_autocomplete();
   register_history_page();
   g_download_observer = make<FlutterFileDownloaderObserver>();
   g_engine_ready = true;
@@ -3524,6 +4025,7 @@ void destroy_web_view(int view_id) {
   for (auto prompt_id : orphaned)
     g_pending_prompts.remove(prompt_id);
 
+  g_autocompletes.erase(view_id);
   g_web_views.erase(view_id);
 }
 
@@ -4569,6 +5071,96 @@ void respond_passkey_prompt(uint64_t id, const char *answer_json) {
     prompt.answer(JsonObject {});
   else
     prompt.answer(parsed.value().as_object());
+}
+
+void set_page_prompt_callback(PagePromptCallback callback) {
+  g_page_prompt_callback = callback;
+}
+
+void respond_page_prompt(uint64_t id, const char *answer_json) {
+  auto it = g_page_prompts.find(id);
+  if (it == g_page_prompts.end() || !answer_json)
+    return;
+  JsonObject answer;
+  auto parsed =
+      JsonValue::from_string(StringView{answer_json, strlen(answer_json)});
+  if (!parsed.is_error() && parsed.value().is_object())
+    answer = parsed.value().as_object();
+  // Taken out first: the answer can make the page ask something more.
+  auto prompt = std::move(it->second);
+  g_page_prompts.erase(it);
+  if (!prompt.answer(answer))
+    g_page_prompts[id] = std::move(prompt);
+}
+
+void set_tab_indicator_callback(int view_id, TabIndicatorCallback callback) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return;
+  std::lock_guard lock(it->second->m_info_mutex);
+  it->second->m_tab_indicator_callback = callback;
+}
+
+bool toggle_tab_muted(int view_id) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return false;
+  it->second->toggle_page_mute_state();
+  return it->second->page_mute_state() == Web::HTML::MuteState::Muted;
+}
+
+bool is_tab_muted(int view_id) {
+  auto it = g_web_views.find(view_id);
+  return it != g_web_views.end() &&
+         it->second->page_mute_state() == Web::HTML::MuteState::Muted;
+}
+
+void set_autocomplete_callback(AutocompleteResultCallback callback) {
+  g_autocomplete_callback = callback;
+}
+
+void autocomplete_query(int view_id, uint64_t query_id, const char *query,
+                        int limit) {
+  if (!g_engine_ready || !g_autocomplete_service || !g_autocomplete_host ||
+      !query)
+    return;
+  auto view = g_web_views.find(view_id);
+  if (view == g_web_views.end())
+    return;
+  auto text = String::from_utf8(StringView{query, strlen(query)});
+  if (text.is_error())
+    return;
+
+  auto &autocomplete = g_autocompletes[view_id];
+  if (!autocomplete) {
+    autocomplete = make<WebView::Autocomplete>(*g_autocomplete_host,
+                                               view->second->is_private());
+    autocomplete->on_autocomplete_query_complete =
+        [view_id](WebView::AutocompleteQueryID id,
+                  Vector<WebView::AutocompleteSuggestion> suggestions,
+                  WebView::AutocompleteResultKind kind) {
+          if (!g_autocomplete_callback)
+            return;
+          JsonArray rows;
+          for (auto const &suggestion : suggestions)
+            rows.must_append(suggestion_json(suggestion));
+          g_autocomplete_callback(
+              view_id, id,
+              strdup(JsonValue(move(rows)).serialized().to_byte_string()
+                         .characters()),
+              kind == WebView::AutocompleteResultKind::Final);
+        };
+  }
+  autocomplete->query_autocomplete_engine(
+      query_id, text.release_value(),
+      limit > 0 ? static_cast<size_t>(limit)
+                : WebView::default_autocomplete_suggestion_limit);
+}
+
+void autocomplete_cancel(int view_id) {
+  auto it = g_autocompletes.find(view_id);
+  if (it != g_autocompletes.end() && it->second)
+    it->second->cancel_pending_query();
 }
 
 void set_passkey_request_callback(PasskeyRequestCallback callback) {

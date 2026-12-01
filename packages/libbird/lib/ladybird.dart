@@ -1,3 +1,4 @@
+export 'src/autocomplete_bridge.dart';
 export 'src/autofill_bridge.dart';
 export 'src/controller.dart';
 export 'src/devtools_bridge.dart';
@@ -5,9 +6,11 @@ export 'src/extension_bridge.dart';
 export 'src/find_bridge.dart';
 export 'src/history_bridge.dart';
 export 'src/location_bridge.dart';
+export 'src/page_prompt_bridge.dart';
 export 'src/passkey_bridge.dart';
 export 'src/pointer_lock_bridge.dart';
 export 'src/site_bridge.dart';
+export 'src/tab_indicator_bridge.dart';
 export 'src/models/context_menu.dart';
 export 'src/models/context_menu_target.dart';
 export 'src/models/download.dart';

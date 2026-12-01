@@ -1,5 +1,6 @@
 import 'package:bird_session/bird_session.dart';
 import 'package:bird_ui/bird_ui.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:rubisco_browser/features/browser/components/desktop/omnibox/omnibox_style.dart';
@@ -54,6 +55,12 @@ class _OmniboxSearchFieldState extends State<OmniboxSearchField> {
   int _selected = 0;
   bool _hadFocus = false;
 
+  // What the search engine suggested for what was typed, as it arrives.
+  List<OmniboxSuggestion> _remote = const [];
+  int? _queryId;
+  bool _lastComplete = false;
+  ValueListenable<LadybirdSuggestionResult?>? _results;
+
   TextEditingController get _text => widget.omniBoxTextController;
   FocusNode get _focus => widget.omniboxFocusNode;
   bool get _isOpen => _overlay.isShowing;
@@ -63,6 +70,34 @@ class _OmniboxSearchFieldState extends State<OmniboxSearchField> {
     super.initState();
     _hadFocus = _focus.hasFocus;
     _focus.addListener(_focusChanged);
+    _followSuggestions();
+  }
+
+  void _followSuggestions() {
+    _results?.removeListener(_remoteChanged);
+    _results = LadybirdSuggestions.instance.results(
+      widget.currentTabController.viewId,
+    )..addListener(_remoteChanged);
+  }
+
+  void _remoteChanged() {
+    final result = _results?.value;
+    if (!mounted || result == null || result.queryId != _queryId) return;
+    if (!_focus.hasFocus || _typed.trim().isEmpty) return;
+    _remote = BrowserOmnibox.remoteRows(result.rows, _typed);
+    _proposal = widget.omniboxController.propose(
+      widget.currentTabController,
+      _typed,
+      complete: _lastComplete,
+      remote: _remote,
+    );
+    if (_selected >= _proposal.rows.length) _selected = 0;
+    if (_proposal.rows.isEmpty) {
+      if (_overlay.isShowing) _overlay.hide();
+    } else if (!_overlay.isShowing) {
+      _overlay.show();
+    }
+    setState(() {});
   }
 
   @override
@@ -74,6 +109,10 @@ class _OmniboxSearchFieldState extends State<OmniboxSearchField> {
     }
     if (old.currentTabController.viewId != widget.currentTabController.viewId) {
       // Another tab's suggestions are about what was typed in that one.
+      LadybirdSuggestions.instance.cancel(old.currentTabController.viewId);
+      _remote = const [];
+      _queryId = null;
+      _followSuggestions();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _close();
       });
@@ -83,6 +122,8 @@ class _OmniboxSearchFieldState extends State<OmniboxSearchField> {
   @override
   void dispose() {
     _focus.removeListener(_focusChanged);
+    _results?.removeListener(_remoteChanged);
+    LadybirdSuggestions.instance.cancel(widget.currentTabController.viewId);
     super.dispose();
   }
 
@@ -101,6 +142,9 @@ class _OmniboxSearchFieldState extends State<OmniboxSearchField> {
 
   void _close() {
     if (_overlay.isShowing) _overlay.hide();
+    LadybirdSuggestions.instance.cancel(widget.currentTabController.viewId);
+    _remote = const [];
+    _queryId = null;
     _proposal = const OmniboxProposal([], null);
     _selected = 0;
     if (mounted) setState(() {});
@@ -108,10 +152,25 @@ class _OmniboxSearchFieldState extends State<OmniboxSearchField> {
 
   /// Asks for suggestions for what is typed, and opens or closes on them.
   void _suggest({required bool complete}) {
+    _lastComplete = complete;
+    final text = _typed.trim();
+    if (text.isEmpty) {
+      _remote = const [];
+      _queryId = null;
+    } else {
+      // The rows for the text before this one stay while the ones for this
+      // text come, so that the list does not shrink and grow as one types.
+      _remote = BrowserOmnibox.remoteRowsStillFitting(_remote, _typed);
+      _queryId = LadybirdSuggestions.instance.query(
+        widget.currentTabController.viewId,
+        text,
+      );
+    }
     _proposal = widget.omniboxController.propose(
       widget.currentTabController,
       _typed,
       complete: complete,
+      remote: _remote,
     );
     _selected = 0;
     if (_proposal.rows.isEmpty) {
@@ -365,9 +424,7 @@ class _OmniboxSearchFieldState extends State<OmniboxSearchField> {
         final textSize = prominent ? BirdTextSize.headline : BirdTextSize.body;
 
         return Container(
-          height: prominent
-              ? kOmniboxProminentHeight
-              : kOmniboxFieldHeight,
+          height: prominent ? kOmniboxProminentHeight : kOmniboxFieldHeight,
           decoration: _decoration(colors, focused: isFocused),
           child: Row(
             children: [
@@ -413,8 +470,7 @@ class _OmniboxSearchFieldState extends State<OmniboxSearchField> {
                         ),
                       ),
                     ),
-                    if (!isFocused && !prominent)
-                      _buildOverlayText(_text.text),
+                    if (!isFocused && !prominent) _buildOverlayText(_text.text),
                   ],
                 ),
               ),

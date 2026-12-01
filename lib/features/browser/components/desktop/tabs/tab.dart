@@ -37,6 +37,7 @@ class BrowserTab extends ConsumerStatefulWidget {
 class _BrowserTabState extends ConsumerState<BrowserTab> {
   bool _isHovering = false;
   final GlobalKey _closeButtonKey = GlobalKey();
+  final GlobalKey _audioButtonKey = GlobalKey();
 
   Widget _buildTabLeadingIcon(LadybirdController browserTab) {
     return ValueListenableBuilder<bool>(
@@ -68,17 +69,63 @@ class _BrowserTabState extends ConsumerState<BrowserTab> {
     );
   }
 
+  // The title runs out into the tab's own colour, as it does in Chrome and
+  // Firefox, rather than ending in dots. A title that fits is not touched: the
+  // fade is over the last stretch of the box only.
+  static const double _titleFade = 22;
+
   Widget _buildTabTitle(LadybirdController browserTab) {
     return ValueListenableBuilder<String>(
       valueListenable: browserTab.titleNotifier,
       builder: (context, title, child) {
-        return Text(
-          title,
-          style: context.birdText(size: BirdTextSize.small),
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+        return ShaderMask(
+          blendMode: BlendMode.dstIn,
+          shaderCallback: (bounds) {
+            final fade = (_titleFade / bounds.width).clamp(0.0, 1.0);
+            return LinearGradient(
+              colors: const [
+                Color(0xFFFFFFFF),
+                Color(0xFFFFFFFF),
+                Color(0x00FFFFFF),
+              ],
+              stops: [0, 1 - fade, 1],
+            ).createShader(bounds);
+          },
+          child: Text(
+            title,
+            style: context.birdText(size: BirdTextSize.small),
+            maxLines: 1,
+            softWrap: false,
+            overflow: TextOverflow.clip,
+          ),
         );
       },
+    );
+  }
+
+  // Whether the tab is playing audio, or has been silenced, with the switch
+  // for it. Nothing shows while the tab is quiet and has not been muted.
+  Widget _buildAudioIndicator(LadybirdController browserTab) {
+    final indicators = LadybirdTabIndicators.instance;
+    return ValueListenableBuilder<bool>(
+      valueListenable: indicators.playingAudio(browserTab.viewId),
+      builder: (context, playing, _) => ValueListenableBuilder<bool>(
+        valueListenable: indicators.muted(browserTab.viewId),
+        builder: (context, muted, _) {
+          if (!playing && !muted) return const SizedBox.shrink();
+          return Padding(
+            key: _audioButtonKey,
+            padding: const EdgeInsets.only(right: 2),
+            child: BirdToolbarButton(
+              glyph: muted ? BirdGlyph.speakerMuted : BirdGlyph.speaker,
+              size: 22,
+              iconSize: 13,
+              tooltip: muted ? 'Unmute tab' : 'Mute tab',
+              onPressed: () => indicators.toggleMuted(browserTab.viewId),
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -160,6 +207,7 @@ class _BrowserTabState extends ConsumerState<BrowserTab> {
                 const SizedBox(width: 8),
                 Expanded(child: _buildTabTitle(browserTab)),
                 const SizedBox(width: 4),
+                _buildAudioIndicator(browserTab),
                 IgnorePointer(
                   ignoring: !showCloseButton,
                   child: AnimatedOpacity(
@@ -187,9 +235,18 @@ class _BrowserTabState extends ConsumerState<BrowserTab> {
   // Whether a press landed on the close button, which is inside the tab and so
   // also inside the listener that activates the tab.
   bool _isOverCloseButton(Offset globalPosition) {
-    final box = _closeButtonKey.currentContext?.findRenderObject();
-    if (box is! RenderBox || !box.hasSize) return false;
-    return (box.localToGlobal(Offset.zero) & box.size).contains(globalPosition);
+    // The mute switch is on the tab too, and switching it is not choosing the
+    // tab.
+    for (final key in [_closeButtonKey, _audioButtonKey]) {
+      final box = key.currentContext?.findRenderObject();
+      if (box is! RenderBox || !box.hasSize) continue;
+      if ((box.localToGlobal(Offset.zero) & box.size).contains(
+        globalPosition,
+      )) {
+        return true;
+      }
+    }
+    return false;
   }
 
   void _activate(BuildContext context) {

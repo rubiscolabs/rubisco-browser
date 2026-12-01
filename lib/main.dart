@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart'
     show Brightness, MaterialApp, ThemeMode;
 import 'package:bird_core/bird_core.dart';
+import 'package:rubisco_browser/features/default_browser/external_links.dart';
 import 'package:rubisco_browser/features/passkeys/platform_passkeys.dart';
 import 'package:rubisco_browser/features/devtools/browser_devtools.dart';
 import 'package:rubisco_browser/features/downloads/downloads_bootstrap.dart';
@@ -83,6 +84,9 @@ void _runMultiWindow() {
   // provider is only built once.
   container.read(extensionServiceProvider);
 
+  // Links other apps open with this one, once it is the default browser.
+  unawaited(ExternalLinks.instance.start(container));
+
   // From the start, so that pages offer "Inspect" before the tools are opened.
   final devTools = MacDevToolsWindows(container.read(devToolsProvider)!);
 
@@ -106,6 +110,7 @@ void _runLinuxMultiWindow() {
   container.read(extensionServiceProvider);
   container.read(devToolsProvider);
   unawaited(usePlatformPasskeys());
+  unawaited(ExternalLinks.instance.start(container));
 
   runWidget(
     UncontrolledProviderScope(
@@ -170,7 +175,13 @@ class _MainAppState extends ConsumerState<MainApp> {
     unawaited(usePlatformPasskeys());
     _windowId = ref.read(browserSessionProvider).windows.first.id;
     // Not while widgets are being built, when providers cannot change.
-    WidgetsBinding.instance.addPostFrameCallback((_) => shell.keepOnlyWindow());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      shell.keepOnlyWindow();
+      // Links other apps open with this one, once it is the default browser.
+      unawaited(
+        ExternalLinks.instance.start(ProviderScope.containerOf(context)),
+      );
+    });
   }
 
   @override

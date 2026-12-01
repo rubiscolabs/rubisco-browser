@@ -1,6 +1,7 @@
 #include "my_application.h"
 
 #include <flutter_linux/flutter_linux.h>
+#include <string.h>
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
@@ -10,9 +11,74 @@
 struct _MyApplication {
   GtkApplication parent_instance;
   char **dart_entrypoint_arguments;
+  // Whether the first command line has been taken, and so the window made.
+  gboolean activated;
 };
 
 G_DEFINE_TYPE(MyApplication, my_application, GTK_TYPE_APPLICATION)
+
+// ---------------------------------------------------------------------------
+// Links
+//
+// The system opens a link with this app by starting it with the address, and
+// the app is one instance: a second start hands its command line to the first
+// and ends. Dart is given each address, once it is ready for them.
+// ---------------------------------------------------------------------------
+
+// Called, on GTK's thread, with an address that the receiver is to free.
+typedef void (*RubiscoOpenUrlCallback)(char *url);
+
+static RubiscoOpenUrlCallback g_open_url_callback = nullptr;
+// Addresses that came before Dart could take them.
+static GPtrArray *g_pending_urls = nullptr;
+
+static void rubisco_deliver_url(const char *url) {
+  if (g_open_url_callback) {
+    g_open_url_callback(strdup(url));
+    return;
+  }
+  if (g_pending_urls == nullptr)
+    g_pending_urls = g_ptr_array_new_with_free_func(g_free);
+  g_ptr_array_add(g_pending_urls, g_strdup(url));
+}
+
+// Dart gives its callback here, and from then on is told of addresses as they
+// come.
+extern "C" __attribute__((visibility("default"))) __attribute__((used)) void
+rubisco_set_open_url_callback(RubiscoOpenUrlCallback callback) {
+  g_open_url_callback = callback;
+}
+
+// The addresses that came before the callback was set, one to a line, which the
+// caller frees; null if there are none.
+extern "C" __attribute__((visibility("default"))) __attribute__((used)) char *
+rubisco_take_pending_urls() {
+  if (g_pending_urls == nullptr || g_pending_urls->len == 0)
+    return nullptr;
+  g_autoptr(GString) lines = g_string_new(nullptr);
+  for (guint i = 0; i < g_pending_urls->len; i++) {
+    g_string_append(lines, static_cast<const char *>(g_pending_urls->pdata[i]));
+    g_string_append_c(lines, '\n');
+  }
+  g_ptr_array_set_size(g_pending_urls, 0);
+  return strdup(lines->str);
+}
+
+// What an argument of the command line points at: itself where it is an
+// address, and the address of the file where it is a path.
+static gchar *rubisco_uri_of_argument(GApplicationCommandLine *command_line,
+                                      const gchar *argument) {
+  if (argument[0] == '-')
+    return nullptr;
+  g_autofree gchar *scheme = g_uri_parse_scheme(argument);
+  if (scheme != nullptr)
+    return g_strdup(argument);
+  g_autoptr(GFile) file =
+      g_application_command_line_create_file_for_arg(command_line, argument);
+  if (!g_file_query_exists(file, nullptr))
+    return nullptr;
+  return g_file_get_uri(file);
+}
 
 // Called when first Flutter frame received.
 static void first_frame_cb(MyApplication *self, FlView *view) {
@@ -77,25 +143,34 @@ static void my_application_activate(GApplication *application) {
   gtk_widget_grab_focus(GTK_WIDGET(view));
 }
 
-// Implements GApplication::local_command_line.
-static gboolean my_application_local_command_line(GApplication *application,
-                                                  gchar ***arguments,
-                                                  int *exit_status) {
+// Implements GApplication::command_line, which the first start of the app and
+// each later one come to, whichever process they were made in.
+static gint my_application_command_line(GApplication *application,
+                                        GApplicationCommandLine *command_line) {
   MyApplication *self = MY_APPLICATION(application);
-  // Strip out the first argument as it is the binary name.
-  self->dart_entrypoint_arguments = g_strdupv(*arguments + 1);
+  g_auto(GStrv) arguments =
+      g_application_command_line_get_arguments(command_line, nullptr);
 
-  g_autoptr(GError) error = nullptr;
-  if (!g_application_register(application, nullptr, &error)) {
-    g_warning("Failed to register: %s", error->message);
-    *exit_status = 1;
-    return TRUE;
+  // The addresses are Dart's to open, which it is given whether it is running
+  // or not yet.
+  for (gchar **argument = arguments + 1; *argument != nullptr; argument++) {
+    g_autofree gchar *uri = rubisco_uri_of_argument(command_line, *argument);
+    if (uri != nullptr)
+      rubisco_deliver_url(uri);
   }
 
-  g_application_activate(application);
-  *exit_status = 0;
-
-  return TRUE;
+  if (!self->activated) {
+    self->activated = TRUE;
+    // Strip out the first argument as it is the binary name.
+    self->dart_entrypoint_arguments = g_strdupv(arguments + 1);
+    g_application_activate(application);
+  } else {
+    // Another start of the app: what is shown is brought forward.
+    GList *windows = gtk_application_get_windows(GTK_APPLICATION(application));
+    if (windows != nullptr)
+      gtk_window_present(GTK_WINDOW(windows->data));
+  }
+  return 0;
 }
 
 // Implements GApplication::startup.
@@ -125,8 +200,7 @@ static void my_application_dispose(GObject *object) {
 
 static void my_application_class_init(MyApplicationClass *klass) {
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
-  G_APPLICATION_CLASS(klass)->local_command_line =
-      my_application_local_command_line;
+  G_APPLICATION_CLASS(klass)->command_line = my_application_command_line;
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
@@ -141,7 +215,14 @@ MyApplication *my_application_new() {
   // the application to be recognized beyond its binary name.
   g_set_prgname(APPLICATION_ID);
 
+  // One instance of the app opens every link, as a browser does. Set
+  // RUBISCO_NEW_INSTANCE to start one of its own, as while developing it.
+  int flags = G_APPLICATION_HANDLES_COMMAND_LINE;
+  if (g_getenv("RUBISCO_NEW_INSTANCE") != nullptr)
+    flags |= G_APPLICATION_NON_UNIQUE;
+
   return MY_APPLICATION(g_object_new(my_application_get_type(),
                                      "application-id", APPLICATION_ID, "flags",
-                                     G_APPLICATION_NON_UNIQUE, nullptr));
+                                     static_cast<GApplicationFlags>(flags),
+                                     nullptr));
 }

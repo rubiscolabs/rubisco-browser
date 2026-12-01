@@ -13,6 +13,7 @@ import 'package:rubisco_browser/features/devtools/browser_devtools.dart';
 import 'package:rubisco_browser/features/mobile/browser/page_menu.dart';
 import 'package:rubisco_browser/features/mobile/mobile_platform.dart';
 import 'package:rubisco_browser/features/mobile/new_tab/mobile_new_tab_page.dart';
+import 'package:rubisco_browser/features/page_prompts/page_prompt_host.dart';
 import 'package:rubisco_browser/features/new_tab/new_tab_page.dart';
 import 'package:rubisco_browser/features/settings/settings_page.dart';
 import 'package:rubisco_browser/features/browser/state/fullscreen_mode.dart';
@@ -47,6 +48,8 @@ class BrowserWindow extends ConsumerStatefulWidget {
   // Called when a tab closes.
   static void forgetTab(int viewId) {
     _keys.removeWhere((id, _) => id.$2 == viewId);
+    LadybirdTabIndicators.instance.forget(viewId);
+    LadybirdSuggestions.instance.forget(viewId);
   }
 
   // Captures a snapshot of the live web content currently shown for
@@ -72,7 +75,8 @@ class BrowserWindow extends ConsumerStatefulWidget {
   ConsumerState<BrowserWindow> createState() => _BrowserWindowState();
 }
 
-class _BrowserWindowState extends ConsumerState<BrowserWindow> {
+class _BrowserWindowState extends ConsumerState<BrowserWindow>
+    with PagePromptHost {
   final GlobalKey _viewKey = GlobalKey();
   final GlobalKey _repaintBoundaryKey = GlobalKey();
   bool _contextMenuVisible = false;
@@ -97,6 +101,15 @@ class _BrowserWindowState extends ConsumerState<BrowserWindow> {
     }
   }
 
+  @override
+  LadybirdController? get promptController => _boundController;
+
+  @override
+  RenderBox? get promptPageBox {
+    final box = _viewKey.currentContext?.findRenderObject();
+    return box is RenderBox ? box : null;
+  }
+
   late final void Function(LadybirdContextMenuRequest)
   _onContextMenuRequestCallback = _onContextMenuRequest;
   late final void Function(bool) _onFullscreenChangeCallback =
@@ -110,6 +123,7 @@ class _BrowserWindowState extends ConsumerState<BrowserWindow> {
 
     _unbindController();
     _boundController = controller;
+    followPagePrompts(controller.viewId);
     controller.onContextMenuRequest = _onContextMenuRequestCallback;
     controller.onFullscreenChange = _onFullscreenChangeCallback;
   }
@@ -119,6 +133,7 @@ class _BrowserWindowState extends ConsumerState<BrowserWindow> {
   void _unbindController() {
     final controller = _boundController;
     if (controller == null) return;
+    stopPagePrompts();
     if (controller.onContextMenuRequest == _onContextMenuRequestCallback) {
       controller.onContextMenuRequest = null;
     }

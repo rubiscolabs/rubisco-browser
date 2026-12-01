@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:bird_core/bird_core.dart';
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ladybird/ladybird.dart';
@@ -54,6 +55,12 @@ class _OmniboxEditorState extends ConsumerState<OmniboxEditor> {
   /// it was filled with.
   bool _edited = false;
   List<OmniboxSuggestion> _rows = const [];
+
+  // What the search engine suggested for what was typed, as it arrives.
+  List<OmniboxSuggestion> _remote = const [];
+  int? _queryId;
+  String _typed = '';
+  ValueListenable<LadybirdSuggestionResult?>? _results;
   List<VisitedPage> _history = const [];
 
   BrowserOmnibox get _omnibox => ref.read(browserOmniboxProvider.notifier);
@@ -65,6 +72,8 @@ class _OmniboxEditorState extends ConsumerState<OmniboxEditor> {
     _pageUrl = widget.tab.isOnNewTabPage || !isShareableUrl(url) ? '' : url;
     _text = TextEditingController(text: _pageUrl)
       ..selection = TextSelection(baseOffset: 0, extentOffset: _pageUrl.length);
+    _results = LadybirdSuggestions.instance.results(widget.tab.viewId)
+      ..addListener(_remoteChanged);
 
     // Not while widgets are being built, when providers cannot change.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -81,18 +90,44 @@ class _OmniboxEditorState extends ConsumerState<OmniboxEditor> {
 
   @override
   void dispose() {
+    _results?.removeListener(_remoteChanged);
+    LadybirdSuggestions.instance.cancel(widget.tab.viewId);
     _text.dispose();
     _focus.dispose();
     super.dispose();
   }
 
   void _changed(String value) {
+    _typed = value;
+    final text = value.trim();
+    if (text.isEmpty) {
+      _remote = const [];
+      _queryId = null;
+      LadybirdSuggestions.instance.cancel(widget.tab.viewId);
+    } else {
+      // The rows for the text before this one stay while the ones for this
+      // text come, so that the list does not shrink and grow as one types.
+      _remote = BrowserOmnibox.remoteRowsStillFitting(_remote, value);
+      _queryId = LadybirdSuggestions.instance.query(widget.tab.viewId, text);
+    }
     setState(() {
       _edited = true;
-      _rows = value.trim().isEmpty
-          ? const []
-          : _omnibox.propose(widget.tab, value, complete: false).rows;
+      _rows = _proposeRows(value);
     });
+  }
+
+  List<OmniboxSuggestion> _proposeRows(String value) => value.trim().isEmpty
+      ? const []
+      : _omnibox
+            .propose(widget.tab, value, complete: false, remote: _remote)
+            .rows;
+
+  void _remoteChanged() {
+    final result = _results?.value;
+    if (!mounted || result == null || result.queryId != _queryId) return;
+    if (_typed.trim().isEmpty) return;
+    _remote = BrowserOmnibox.remoteRows(result.rows, _typed);
+    setState(() => _rows = _proposeRows(_typed));
   }
 
   void _submit(String value) {

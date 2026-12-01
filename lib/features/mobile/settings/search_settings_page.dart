@@ -30,6 +30,20 @@ class SearchSettingsPage extends ConsumerWidget {
     return SettingsScreen(
       title: 'Search engine',
       children: [
+        SettingsGroup(
+          children: [
+            SettingsSwitchRow(
+              title: 'Search suggestions',
+              subtitle:
+                  'Shows what the search engine suggests as you type, which '
+                  'tells it what you type',
+              value: settings.searchSuggestions,
+              onChanged: (on) => ref.read(settingsProvider.notifier).apply({
+                'searchEngine': {'suggestions': on},
+              }),
+            ),
+          ],
+        ),
         if (engines.isNotEmpty)
           SettingsGroup(
             title: 'Search from the address bar with',

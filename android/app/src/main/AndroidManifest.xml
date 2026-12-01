@@ -23,9 +23,25 @@
                 android:name="io.flutter.embedding.android.NormalTheme"
                 android:resource="@style/NormalTheme"
             />
+            <!-- Links are opened by the app, not turned into routes of its
+                 own by Flutter's deep linking. -->
+            <meta-data
+                android:name="flutter_deeplinking_enabled"
+                android:value="false"
+            />
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- What makes this a browser: it opens web addresses. With no host
+                 in the filter, Android lists it among the apps that can be the
+                 default browser. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="http" />
+                <data android:scheme="https" />
             </intent-filter>
         </activity>
         <!-- Don't delete the meta-data below.

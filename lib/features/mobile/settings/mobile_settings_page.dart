@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ladybird/ladybird.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:rubisco_browser/features/default_browser/default_browser.dart';
+import 'package:rubisco_browser/features/default_browser/default_browser_rows.dart';
 import 'package:rubisco_browser/features/mobile/extensions/mobile_extensions_page.dart';
 import 'package:rubisco_browser/features/mobile/library/downloads_page.dart';
 import 'package:rubisco_browser/features/mobile/settings/general_settings_pages.dart';
@@ -66,6 +68,7 @@ class _MobileSettingsPageState extends ConsumerState<MobileSettingsPage> {
         SettingsGroup(
           title: 'Basics',
           children: [
+            if (DefaultBrowser.isSupported) const MobileDefaultBrowserRow(),
             SettingsRow(
               icon: Icons.search,
               title: 'Search engine',

@@ -6,20 +6,110 @@ import 'theme.dart';
 
 /// The icons of the interface, drawn on a 16 by 16 grid as Firefox's are.
 enum BirdGlyph {
-  picker, inspector, console, debugger, network, styleEditor, performance,
-  memory, storage, accessibility, application, close, meatball, dockBottom,
-  dockLeft, dockRight, dockWindow, search, trash, filter, gear, plus, reload,
-  chevronRight, chevronDown, chevronUp, twistyRight, twistyDown, pause, play,
-  stepOver, stepIn, stepOut, deactivate, prettyPrint, eye, eyeOff, check,
-  error, warning, info, prompt, result, command, folder, file, script, globe,
-  copy, responsive, record, stop, importFile, save, sun, moon, print, target,
-  database, cookie, paneToggle, rotate, sortUp, sortDown, circle, logpoint,
-  blackbox, stopwatch, splitConsole, editorMode, domain, frame, image,
+  picker,
+  inspector,
+  console,
+  debugger,
+  network,
+  styleEditor,
+  performance,
+  memory,
+  storage,
+  accessibility,
+  application,
+  close,
+  meatball,
+  dockBottom,
+  dockLeft,
+  dockRight,
+  dockWindow,
+  search,
+  trash,
+  filter,
+  gear,
+  plus,
+  reload,
+  chevronRight,
+  chevronDown,
+  chevronUp,
+  twistyRight,
+  twistyDown,
+  pause,
+  play,
+  stepOver,
+  stepIn,
+  stepOut,
+  deactivate,
+  prettyPrint,
+  eye,
+  eyeOff,
+  check,
+  error,
+  warning,
+  info,
+  prompt,
+  result,
+  command,
+  folder,
+  file,
+  script,
+  globe,
+  copy,
+  responsive,
+  record,
+  stop,
+  importFile,
+  save,
+  sun,
+  moon,
+  print,
+  target,
+  database,
+  cookie,
+  paneToggle,
+  rotate,
+  sortUp,
+  sortDown,
+  circle,
+  logpoint,
+  blackbox,
+  stopwatch,
+  splitConsole,
+  editorMode,
+  domain,
+  frame,
+  image,
   // The browser's own.
-  back, forward, home, star, starFilled, lock, lockOff, extension, download,
-  menu, sidebar, tabs, pin, pinFilled, location, microphone, bell, shield,
-  pictureInPicture, openExternal, update, help, computer, fullscreenExit,
-  chevronUpDown, minus, windowMaximize, windowRestore,
+  back,
+  forward,
+  home,
+  star,
+  starFilled,
+  lock,
+  lockOff,
+  extension,
+  download,
+  menu,
+  sidebar,
+  tabs,
+  pin,
+  pinFilled,
+  location,
+  microphone,
+  bell,
+  shield,
+  pictureInPicture,
+  openExternal,
+  update,
+  help,
+  computer,
+  fullscreenExit,
+  chevronUpDown,
+  minus,
+  windowMaximize,
+  windowRestore,
+  speaker,
+  speakerMuted,
 }
 
 class BirdIcon extends StatelessWidget {
@@ -127,8 +217,20 @@ class _GlyphPainter extends CustomPainter {
         canvas.drawOval(const Rect.fromLTRB(2.5, 2, 13.5, 6), stroke);
         line(2.5, 4, 2.5, 12);
         line(13.5, 4, 13.5, 12);
-        canvas.drawArc(const Rect.fromLTRB(2.5, 10, 13.5, 14), 0, math.pi, false, stroke);
-        canvas.drawArc(const Rect.fromLTRB(2.5, 6, 13.5, 10), 0, math.pi, false, stroke);
+        canvas.drawArc(
+          const Rect.fromLTRB(2.5, 10, 13.5, 14),
+          0,
+          math.pi,
+          false,
+          stroke,
+        );
+        canvas.drawArc(
+          const Rect.fromLTRB(2.5, 6, 13.5, 10),
+          0,
+          math.pi,
+          false,
+          stroke,
+        );
       case BirdGlyph.accessibility:
         circle(8, 3, 1.4, fill);
         line(2.5, 5.5, 13.5, 5.5);
@@ -168,19 +270,43 @@ class _GlyphPainter extends CustomPainter {
         line(6.5, 6.5, 6.8, 11.5);
         line(9.5, 6.5, 9.2, 11.5);
       case BirdGlyph.filter:
-        poly([2, 3, 14, 3, 9.5, 8.5, 9.5, 13.5, 6.5, 12, 6.5, 8.5], close: true);
+        poly([
+          2,
+          3,
+          14,
+          3,
+          9.5,
+          8.5,
+          9.5,
+          13.5,
+          6.5,
+          12,
+          6.5,
+          8.5,
+        ], close: true);
       case BirdGlyph.gear:
         circle(8, 8, 2.2);
         circle(8, 8, 4.6);
         for (var i = 0; i < 8; i++) {
           final a = i * math.pi / 4;
-          line(8 + 4.6 * math.cos(a), 8 + 4.6 * math.sin(a), 8 + 6.4 * math.cos(a), 8 + 6.4 * math.sin(a));
+          line(
+            8 + 4.6 * math.cos(a),
+            8 + 4.6 * math.sin(a),
+            8 + 6.4 * math.cos(a),
+            8 + 6.4 * math.sin(a),
+          );
         }
       case BirdGlyph.plus:
         line(8, 3, 8, 13);
         line(3, 8, 13, 8);
       case BirdGlyph.reload:
-        canvas.drawArc(const Rect.fromLTRB(3, 3, 13, 13), -0.2, math.pi * 1.7, false, stroke);
+        canvas.drawArc(
+          const Rect.fromLTRB(3, 3, 13, 13),
+          -0.2,
+          math.pi * 1.7,
+          false,
+          stroke,
+        );
         poly([13.4, 2.8, 13.2, 7, 9.2, 6.4]);
       case BirdGlyph.chevronRight:
         poly([6, 4, 10, 8, 6, 12]);
@@ -198,7 +324,13 @@ class _GlyphPainter extends CustomPainter {
       case BirdGlyph.play:
         poly([4.5, 3, 13, 8, 4.5, 13], close: true);
       case BirdGlyph.stepOver:
-        canvas.drawArc(const Rect.fromLTRB(2.5, 3, 13, 12), math.pi * 1.08, math.pi * 0.86, false, stroke);
+        canvas.drawArc(
+          const Rect.fromLTRB(2.5, 3, 13, 12),
+          math.pi * 1.08,
+          math.pi * 0.86,
+          false,
+          stroke,
+        );
         poly([13.5, 3.5, 13, 7.5, 9.2, 6.6]);
         circle(8, 12.5, 1.7, fill);
       case BirdGlyph.stepIn:
@@ -231,8 +363,16 @@ class _GlyphPainter extends CustomPainter {
           ..color = const Color(0xFFFFFFFF)
           ..strokeWidth = 1.6
           ..strokeCap = StrokeCap.round;
-        canvas.drawLine(const Offset(5.7, 5.7), const Offset(10.3, 10.3), cross);
-        canvas.drawLine(const Offset(10.3, 5.7), const Offset(5.7, 10.3), cross);
+        canvas.drawLine(
+          const Offset(5.7, 5.7),
+          const Offset(10.3, 10.3),
+          cross,
+        );
+        canvas.drawLine(
+          const Offset(10.3, 5.7),
+          const Offset(5.7, 10.3),
+          cross,
+        );
       case BirdGlyph.warning:
         poly([8, 1.5, 15, 14, 1, 14], close: true, paint: fill);
         final mark = Paint()
@@ -279,7 +419,10 @@ class _GlyphPainter extends CustomPainter {
         circle(8, 8, 6);
         circle(8, 8, 3, fill);
       case BirdGlyph.stop:
-        canvas.drawRRect(RRect.fromLTRBR(4, 4, 12, 12, const Radius.circular(1)), fill);
+        canvas.drawRRect(
+          RRect.fromLTRBR(4, 4, 12, 12, const Radius.circular(1)),
+          fill,
+        );
       case BirdGlyph.importFile:
         line(8, 2, 8, 10);
         poly([5, 7, 8, 10, 11, 7]);
@@ -293,7 +436,12 @@ class _GlyphPainter extends CustomPainter {
         circle(8, 8, 3);
         for (var i = 0; i < 8; i++) {
           final a = i * math.pi / 4;
-          line(8 + 5 * math.cos(a), 8 + 5 * math.sin(a), 8 + 6.5 * math.cos(a), 8 + 6.5 * math.sin(a));
+          line(
+            8 + 5 * math.cos(a),
+            8 + 5 * math.sin(a),
+            8 + 6.5 * math.cos(a),
+            8 + 6.5 * math.sin(a),
+          );
         }
       case BirdGlyph.moon:
         final path = Path()
@@ -317,7 +465,13 @@ class _GlyphPainter extends CustomPainter {
         canvas.drawOval(const Rect.fromLTRB(3, 2, 13, 5.5), stroke);
         line(3, 3.8, 3, 12.5);
         line(13, 3.8, 13, 12.5);
-        canvas.drawArc(const Rect.fromLTRB(3, 10.5, 13, 14), 0, math.pi, false, stroke);
+        canvas.drawArc(
+          const Rect.fromLTRB(3, 10.5, 13, 14),
+          0,
+          math.pi,
+          false,
+          stroke,
+        );
       case BirdGlyph.cookie:
         circle(8, 8, 6);
         circle(6, 6, 0.9, fill);
@@ -329,7 +483,13 @@ class _GlyphPainter extends CustomPainter {
         line(10.5, 2.5, 10.5, 13.5);
       case BirdGlyph.rotate:
         rect(5, 5, 11, 14);
-        canvas.drawArc(const Rect.fromLTRB(2, 1.5, 10, 9.5), math.pi, math.pi / 2, false, stroke);
+        canvas.drawArc(
+          const Rect.fromLTRB(2, 1.5, 10, 9.5),
+          math.pi,
+          math.pi / 2,
+          false,
+          stroke,
+        );
         poly([5, 0.5, 6.5, 1.8, 5, 3.4]);
       case BirdGlyph.sortUp:
         poly([4.5, 10, 8, 6, 11.5, 10], close: true, paint: fill);
@@ -371,10 +531,48 @@ class _GlyphPainter extends CustomPainter {
         poly([9, 3.5, 13.5, 8, 9, 12.5]);
       case BirdGlyph.home:
         poly([2, 8, 8, 2.5, 14, 8]);
-        poly([3.5, 7, 3.5, 13.5, 6.5, 13.5, 6.5, 10, 9.5, 10, 9.5, 13.5, 12.5, 13.5, 12.5, 7]);
+        poly([
+          3.5,
+          7,
+          3.5,
+          13.5,
+          6.5,
+          13.5,
+          6.5,
+          10,
+          9.5,
+          10,
+          9.5,
+          13.5,
+          12.5,
+          13.5,
+          12.5,
+          7,
+        ]);
       case BirdGlyph.star:
       case BirdGlyph.starFilled:
-        const star = [8.0, 1.8, 9.9, 5.8, 14.3, 6.4, 11.1, 9.4, 11.9, 13.8, 8.0, 11.7, 4.1, 13.8, 4.9, 9.4, 1.7, 6.4, 6.1, 5.8];
+        const star = [
+          8.0,
+          1.8,
+          9.9,
+          5.8,
+          14.3,
+          6.4,
+          11.1,
+          9.4,
+          11.9,
+          13.8,
+          8.0,
+          11.7,
+          4.1,
+          13.8,
+          4.9,
+          9.4,
+          1.7,
+          6.4,
+          6.1,
+          5.8,
+        ];
         if (glyph == BirdGlyph.starFilled) poly(star, close: true, paint: fill);
         poly(star, close: true);
       case BirdGlyph.lock:
@@ -383,7 +581,10 @@ class _GlyphPainter extends CustomPainter {
           Path()
             ..moveTo(5.3, 7)
             ..lineTo(5.3, 5)
-            ..arcToPoint(const Offset(10.7, 5), radius: const Radius.circular(2.7))
+            ..arcToPoint(
+              const Offset(10.7, 5),
+              radius: const Radius.circular(2.7),
+            )
             ..lineTo(10.7, 7),
           stroke,
         );
@@ -393,7 +594,10 @@ class _GlyphPainter extends CustomPainter {
           Path()
             ..moveTo(5.3, 7)
             ..lineTo(5.3, 5)
-            ..arcToPoint(const Offset(10.7, 5), radius: const Radius.circular(2.7))
+            ..arcToPoint(
+              const Offset(10.7, 5),
+              radius: const Radius.circular(2.7),
+            )
             ..lineTo(10.7, 7),
           stroke,
         );
@@ -406,7 +610,10 @@ class _GlyphPainter extends CustomPainter {
             ..arcToPoint(const Offset(10, 5), radius: const Radius.circular(2))
             ..lineTo(11.5, 5)
             ..lineTo(11.5, 7.5)
-            ..arcToPoint(const Offset(11.5, 11.5), radius: const Radius.circular(2))
+            ..arcToPoint(
+              const Offset(11.5, 11.5),
+              radius: const Radius.circular(2),
+            )
             ..lineTo(11.5, 14)
             ..lineTo(2.5, 14)
             ..close(),
@@ -431,7 +638,20 @@ class _GlyphPainter extends CustomPainter {
         line(7, 2.5, 7, 6);
       case BirdGlyph.pin:
       case BirdGlyph.pinFilled:
-        const pin = [5.5, 2.0, 10.5, 2.0, 10.0, 7.0, 12.2, 9.8, 3.8, 9.8, 6.0, 7.0];
+        const pin = [
+          5.5,
+          2.0,
+          10.5,
+          2.0,
+          10.0,
+          7.0,
+          12.2,
+          9.8,
+          3.8,
+          9.8,
+          6.0,
+          7.0,
+        ];
         if (glyph == BirdGlyph.pinFilled) poly(pin, close: true, paint: fill);
         poly(pin, close: true);
         line(8, 10, 8, 14.5);
@@ -440,14 +660,23 @@ class _GlyphPainter extends CustomPainter {
           Path()
             ..moveTo(8, 14.5)
             ..cubicTo(8, 14.5, 3, 9.8, 3, 6.5)
-            ..arcToPoint(const Offset(13, 6.5), radius: const Radius.circular(5))
+            ..arcToPoint(
+              const Offset(13, 6.5),
+              radius: const Radius.circular(5),
+            )
             ..cubicTo(13, 9.8, 8, 14.5, 8, 14.5),
           stroke,
         );
         circle(8, 6.5, 1.7);
       case BirdGlyph.microphone:
         rect(6, 1.8, 10, 9.5, 2);
-        canvas.drawArc(const Rect.fromLTRB(3.5, 3, 12.5, 12), 0, math.pi, false, stroke);
+        canvas.drawArc(
+          const Rect.fromLTRB(3.5, 3, 12.5, 12),
+          0,
+          math.pi,
+          false,
+          stroke,
+        );
         line(8, 12, 8, 14.5);
       case BirdGlyph.bell:
         canvas.drawPath(
@@ -459,7 +688,13 @@ class _GlyphPainter extends CustomPainter {
           stroke,
         );
         line(8, 1.5, 8, 3);
-        canvas.drawArc(const Rect.fromLTRB(6.4, 11.4, 9.6, 14.6), 0, math.pi, false, stroke);
+        canvas.drawArc(
+          const Rect.fromLTRB(6.4, 11.4, 9.6, 14.6),
+          0,
+          math.pi,
+          false,
+          stroke,
+        );
       case BirdGlyph.shield:
         canvas.drawPath(
           Path()
@@ -472,13 +707,22 @@ class _GlyphPainter extends CustomPainter {
         );
       case BirdGlyph.pictureInPicture:
         rect(1.5, 2.5, 14.5, 13.5);
-        canvas.drawRRect(RRect.fromLTRBR(8, 8, 12.8, 11.8, const Radius.circular(0.8)), fill);
+        canvas.drawRRect(
+          RRect.fromLTRBR(8, 8, 12.8, 11.8, const Radius.circular(0.8)),
+          fill,
+        );
       case BirdGlyph.openExternal:
         poly([7, 3, 3, 3, 3, 13, 13, 13, 13, 9]);
         poly([9.5, 2.5, 13.5, 2.5, 13.5, 6.5]);
         line(13.2, 2.8, 7.8, 8.2);
       case BirdGlyph.update:
-        canvas.drawArc(const Rect.fromLTRB(2, 2, 14, 14), 0, math.pi * 2, false, stroke);
+        canvas.drawArc(
+          const Rect.fromLTRB(2, 2, 14, 14),
+          0,
+          math.pi * 2,
+          false,
+          stroke,
+        );
         line(8, 11.2, 8, 5);
         poly([5.5, 7.5, 8, 5, 10.5, 7.5]);
       case BirdGlyph.help:
@@ -503,6 +747,40 @@ class _GlyphPainter extends CustomPainter {
         rect(3, 5.5, 10.5, 13);
         // What shows of the window behind.
         poly([5.5, 5.5, 5.5, 3, 13, 3, 13, 10.5, 10.5, 10.5]);
+      case BirdGlyph.speaker:
+        // The cone, and the sound that leaves it.
+        poly([
+          2.5,
+          6,
+          5.2,
+          6,
+          8.5,
+          3.2,
+          8.5,
+          12.8,
+          5.2,
+          10,
+          2.5,
+          10,
+        ], close: true);
+        canvas.drawArc(
+          const Rect.fromLTRB(6.5, 5.2, 11, 10.8),
+          -0.9,
+          1.8,
+          false,
+          stroke,
+        );
+        canvas.drawArc(
+          const Rect.fromLTRB(5.5, 3, 13, 13),
+          -0.9,
+          1.8,
+          false,
+          stroke,
+        );
+      case BirdGlyph.speakerMuted:
+        poly([2, 6, 4.7, 6, 8, 3.2, 8, 12.8, 4.7, 10, 2, 10], close: true);
+        line(10.3, 6, 13.8, 10);
+        line(13.8, 6, 10.3, 10);
     }
     canvas.restore();
   }

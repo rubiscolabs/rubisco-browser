@@ -206,6 +206,68 @@ LADYBIRD_API void set_crash_state_callback(int view_id,
 // make a shortcut of it.
 LADYBIRD_API void set_unhandled_key_callback(int view_id,
                                              UnhandledKeyCallback callback);
+// ------------------------------------------------------------- page prompts
+
+// What a page asks of the user outside of its own contents, as a JSON object
+// with a "kind". The string is the receiver's to free. Where the kind asks a
+// question, answer it with respond_page_prompt() and the id; a page whose
+// question goes unanswered waits for it. The kinds, and the answer each takes:
+//
+//   alert         {message}                         {}
+//   confirm       {message}                         {"accepted": bool}
+//   prompt        {message, default}                {"value": text or null}
+//   beforeunload  {}                                {"accepted": bool}
+//   file          {multiple, accept: [MIME types    {"paths": [file paths]}
+//                  and extensions]}
+//   select        {x, y, minWidth, items}, in       {"id": option id or null}
+//                 device pixels from the top left
+//                 of the page; items are
+//                 {type: "option", id, label,
+//                 selected, disabled}, {type:
+//                 "group", label, items: [...]} and
+//                 {type: "separator"}
+//   color         {color: "#rrggbb"}                {"color": "#rrggbb" or null,
+//                                                   "done": bool}: the page
+//                 follows the colour as it is picked, until an answer is done.
+//   date          {inputType, value, min, max}      {"value": text or null}
+//   validation    {x, y, message}, no answer: what a form says is wrong with
+//                 a field, where it is. An empty message takes it back.
+//   dismiss       {}, no answer: the questions of the view are taken back.
+typedef void (*PagePromptCallback)(uint64_t id, int view_id, char *prompt_json);
+LADYBIRD_API void set_page_prompt_callback(PagePromptCallback callback);
+LADYBIRD_API void respond_page_prompt(uint64_t id, const char *answer_json);
+
+// What a tab is doing that its strip may show, as LadybirdTabIndicator:
+// whether it plays audio, and whether it uses the location, the microphone or
+// the camera. It is called when one starts, and when it has stopped for a
+// moment.
+typedef enum {
+  LADYBIRD_TAB_PLAYING_AUDIO = 0,
+  LADYBIRD_TAB_USING_LOCATION = 1,
+  LADYBIRD_TAB_USING_MICROPHONE = 2,
+  LADYBIRD_TAB_USING_CAMERA = 3,
+} LadybirdTabIndicator;
+typedef void (*TabIndicatorCallback)(int view_id, int indicator, bool visible);
+LADYBIRD_API void set_tab_indicator_callback(int view_id,
+                                             TabIndicatorCallback callback);
+// Mutes the tab's audio, or lets it play again. Returns whether it is muted.
+LADYBIRD_API bool toggle_tab_muted(int view_id);
+LADYBIRD_API bool is_tab_muted(int view_id);
+
+// Suggestions for the omnibox, from the search engine and from the history. A
+// query is answered as more of it is known, with the rows so far as a JSON
+// array of {source, text, display, title, subtitle, isVerbatim, relevance},
+// `is_final` on the last. The string is the receiver's to free. The search
+// engine is only asked where the settings allow it, and it has a suggestions
+// address. A new query, or autocomplete_cancel(), ends the one before it.
+typedef void (*AutocompleteResultCallback)(int view_id, uint64_t query_id,
+                                           char *suggestions_json,
+                                           bool is_final);
+LADYBIRD_API void set_autocomplete_callback(AutocompleteResultCallback callback);
+LADYBIRD_API void autocomplete_query(int view_id, uint64_t query_id,
+                                     const char *query, int limit);
+LADYBIRD_API void autocomplete_cancel(int view_id);
+
 // ------------------------------------------------------------------ passkeys
 
 // What a page's passkey ceremony asks of the user, as a JSON object with a

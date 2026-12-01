@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:rubisco_browser/features/default_browser/default_browser.dart';
 import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -289,6 +290,19 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
               }),
             ),
           ),
+          _SettingRow(
+            title: 'Search suggestions',
+            description:
+                'Shows what the search engine suggests as you type, which '
+                'tells it what you type. Only engines that offer them can.',
+            control: BirdSwitch(
+              value: settings.searchSuggestions,
+              semanticLabel: 'Search suggestions',
+              onChanged: (on) => _apply({
+                'searchEngine': {'suggestions': on},
+              }),
+            ),
+          ),
         ],
       ),
       const SizedBox(height: 18),
@@ -368,6 +382,7 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
   List<Widget> _browsing(EngineSettings settings) => [
     _SectionCard(
       children: [
+        if (DefaultBrowser.isSupported) const _DefaultBrowserRow(),
         _SettingRow(
           title: 'Autoplay',
           description: 'What video and audio may start on their own.',
@@ -637,6 +652,59 @@ class _SectionCard extends StatelessWidget {
 }
 
 /// What a setting is called and does, with the control that changes it.
+/// Whether the system opens web addresses with this app, and the means to make
+/// it so.
+class _DefaultBrowserRow extends StatefulWidget {
+  const _DefaultBrowserRow();
+
+  @override
+  State<_DefaultBrowserRow> createState() => _DefaultBrowserRowState();
+}
+
+class _DefaultBrowserRowState extends State<_DefaultBrowserRow> {
+  bool? _isDefault;
+  bool _asking = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refresh();
+  }
+
+  Future<void> _refresh() async {
+    final isDefault = await DefaultBrowser.isDefault();
+    if (mounted) setState(() => _isDefault = isDefault);
+  }
+
+  Future<void> _ask() async {
+    setState(() => _asking = true);
+    await DefaultBrowser.request();
+    if (mounted) setState(() => _asking = false);
+    await _refresh();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDefault = _isDefault;
+    return _SettingRow(
+      title: 'Default browser',
+      description: isDefault == true
+          ? 'Links in other apps open here.'
+          : 'Open the links of other apps here.',
+      control: isDefault == true
+          ? Text(
+              'Default',
+              style: context.birdText(color: context.bird.textSecondary),
+            )
+          : BirdButton(
+              'Make default',
+              small: true,
+              onPressed: isDefault == null || _asking ? null : _ask,
+            ),
+    );
+  }
+}
+
 class _SettingRow extends StatelessWidget {
   const _SettingRow({
     required this.title,
