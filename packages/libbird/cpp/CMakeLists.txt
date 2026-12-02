@@ -161,6 +161,12 @@ if (WIN32)
     if (LADYBIRD_HAS_DIRECTX)
         target_compile_definitions(engine PRIVATE USE_DIRECTX=1)
     endif()
+    # Ladybird compiles with /Zc:dllexportInlines- (Meta/CMake/compile_options.cmake),
+    # so its DLLs do not export inline members (operator new/delete,
+    # RefCounted::unref, Application::profile, ...). The engine has to use the same
+    # flag, so that those are compiled into it instead of imported, while the
+    # exported data (Application::s_the, s_ladybird_resource_root) stays imported.
+    target_compile_options(engine PRIVATE /Zc:dllexportInlines-)
 else()
     add_library(engine SHARED
         engine.cpp
@@ -252,8 +258,15 @@ target_link_libraries(engine PRIVATE
     lagom-database
     lagom-ak  
     lagom-gfx
-    skia
 )
+
+if (WIN32)
+    # vcpkg's dynamic Skia ships its import library as skia.dll.lib, so the
+    # bare name "skia" (which the linker turns into skia.lib) is not found.
+    target_link_libraries(engine PRIVATE skia.dll.lib)
+else()
+    target_link_libraries(engine PRIVATE skia)
+endif()
 
 if (APPLE)
     target_link_libraries(engine PRIVATE

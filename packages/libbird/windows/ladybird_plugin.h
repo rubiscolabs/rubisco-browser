@@ -35,7 +35,7 @@ class LadybirdPlugin : public flutter::Plugin {
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
 
   // The textures that are registered, by Flutter's id for them.
-  std::map<int64_t, std::unique_ptr<LadybirdTexture>> textures_;
+  std::map<int64_t, std::shared_ptr<LadybirdTexture>> textures_;
   // Which of them a view's frames go to. A view can have two while its texture
   // is being replaced.
   std::map<int, int64_t> active_texture_for_view_;

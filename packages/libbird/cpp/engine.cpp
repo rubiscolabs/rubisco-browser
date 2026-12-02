@@ -3886,6 +3886,13 @@ void init_ladybird() {
     auto resource_root =
         LexicalPath::join(app_dir, "share"sv, "Lagom"sv).string();
     WebView::s_ladybird_resource_root = resource_root;
+#ifdef _WIN32
+    // The helpers sit beside the program, so they cannot find share/Lagom
+    // from their own location the way they do in an install prefix. They
+    // inherit this.
+    MUST(Core::Environment::set("LADYBIRD_RESOURCE_ROOT"sv, resource_root,
+                                Core::Environment::Overwrite::Yes));
+#endif
     Core::ResourceImplementation::install(
         make<Core::ResourceImplementationFile>(
             MUST(String::from_byte_string(resource_root))));
