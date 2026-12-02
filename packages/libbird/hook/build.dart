@@ -21,8 +21,20 @@ String? _nativePlatform(BuildInput input) {
   return null;
 }
 
+bool _buildsForIOS(BuildInput input) {
+  try {
+    return input.config.buildCodeAssets &&
+        input.config.code.targetOS.name == 'ios';
+  } catch (_) {
+    return false;
+  }
+}
+
 Future<void> main(List<String> args) async {
   await build(args, (input, output) async {
+    // The iOS engine is built beforehand, by tool/build_ios.sh.
+    if (_buildsForIOS(input)) return;
+
     // On Windows the plugin's own CMake file does all of this, with the bash of
     // Git for Windows, which is not the one `bash` finds by itself there.
     if (Platform.isWindows) {

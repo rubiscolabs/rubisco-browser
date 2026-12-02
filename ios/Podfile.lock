@@ -1,0 +1,22 @@
+PODS:
+  - Flutter (1.0.0)
+  - ladybird (0.0.1):
+    - Flutter
+
+DEPENDENCIES:
+  - Flutter (from `Flutter`)
+  - ladybird (from `.symlinks/plugins/ladybird/ios`)
+
+EXTERNAL SOURCES:
+  Flutter:
+    :path: Flutter
+  ladybird:
+    :path: ".symlinks/plugins/ladybird/ios"
+
+SPEC CHECKSUMS:
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  ladybird: 1aefc4506033c83a1c268ff7757ac49933797c59
+
+PODFILE CHECKSUM: 0446825b7ea658561fef8f66c93cc15fbeb5d05a
+
+COCOAPODS: 1.16.2

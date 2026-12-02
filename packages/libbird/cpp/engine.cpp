@@ -16,7 +16,10 @@
 // in the on_ready_to_paint lambda — nowhere else in this file.
 #ifdef __APPLE__
 #include "platform/macos_view_backend.h"
-#include <IOSurface/IOSurface.h>
+#if defined(AK_OS_IOS)
+#include "../ios/native/resource_root.h"
+#endif
+#include <IOSurface/IOSurfaceRef.h>
 #elif defined(_WIN32)
 #include "platform/windows_view_backend.h"
 #else
@@ -3605,6 +3608,14 @@ public:
     if (!config.certificates_path.is_empty())
       request_server_options.certificates.append(config.certificates_path);
 #endif
+#if defined(AK_OS_IOS)
+    // Each helper is an app extension, and an extension gives one process: one
+    // network helper for every site, and with no disk cache, as an extension
+    // cannot write to the app's directories.
+    request_server_options.maximum_site_request_servers = 0;
+    request_server_options.http_disk_cache_mode =
+        WebView::HTTPDiskCacheMode::Disabled;
+#endif
     // WebContent renders into a shared image buffer; the embedder composites
     // it itself, so there is no GPU path to force CPU painting away from.
     web_content_options.force_cpu_painting = WebView::ForceCPUPainting::No;
@@ -3629,6 +3640,11 @@ public:
   create_notification_backend() override {
     return make<WebView::NotificationBackendMacOS>();
   }
+#endif
+
+#if defined(AK_OS_IOS)
+  // Every tab shares the one renderer extension.
+  virtual bool uses_one_web_content_process() const override { return true; }
 #endif
 
   // FlutterBird is the browser: it owns its profile and its process, and a
@@ -3857,6 +3873,9 @@ void init_ladybird() {
 
 #ifdef __APPLE__
   // Do nothing on macos, it should default properly
+#if defined(AK_OS_IOS)
+  ladybird_ios_use_bundled_resources();
+#endif
 #elif defined(__ANDROID__)
   auto const android_config = snapshot_android_runtime_config();
   if (!android_config.is_valid()) {

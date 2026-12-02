@@ -43,6 +43,8 @@ flutter:
         pluginClass: LadybirdPlugin
         ffiPlugin: true
 
+      ios:
+        pluginClass: LadybirdPlugin
       linux:
         pluginClass: LadybirdPlugin
       macos:

@@ -5,7 +5,7 @@
 #include "view_backend.h"
 
 #include <CoreVideo/CoreVideo.h>
-#include <IOSurface/IOSurface.h>
+#include <IOSurface/IOSurfaceRef.h>
 
 class MacOSViewBackend final : public ViewBackend {
 public:
