@@ -570,7 +570,7 @@ jobs:
 
       # Ladybird's Qt build has files whose full path is over the 260 characters
       # that Microsoft's linker can open, which the checkout's own folder names
-      # (D:\<repo>\<repo>\packages\...) use up. The checkout is made at a
+      # (D:\a\<repo>\<repo>\packages\...) use up. The checkout is made at a
       # short path instead, and the repository sees it where it expects it.
       - name: Put Ladybird at a short path
         shell: pwsh
