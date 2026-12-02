@@ -17,10 +17,9 @@ class SingleWindowSystem extends WindowSystem with WindowListener {
   bool _isFullscreen = false;
   final ValueNotifier<bool> _maximized = ValueNotifier(false);
 
-  // The title bar is hidden, and on Linux its buttons go with it. Windows keeps
-  // its own.
+  // The title bar is hidden, and its buttons go with it on Linux and Windows.
   @override
-  bool get drawsWindowControls => Platform.isLinux;
+  bool get drawsWindowControls => Platform.isLinux || Platform.isWindows;
 
   @override
   void minimize(int windowId) => windowManager.minimize();

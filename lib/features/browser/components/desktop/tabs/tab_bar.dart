@@ -27,7 +27,6 @@ class BrowserTabBar extends ConsumerStatefulWidget {
 
 class _BrowserTabBarState extends ConsumerState<BrowserTabBar> {
   static const double _kMacControlsWidth = 78;
-  static const double _kWindowsControlsWidth = 138;
   static const double _kMinTabWidth = 170;
   static const double _kMaxTabWidth = 225;
   static const double _kTabSpacing = 2;
@@ -144,9 +143,9 @@ class _BrowserTabBarState extends ConsumerState<BrowserTabBar> {
     }
 
     final leadingControlsPadding = Platform.isMacOS ? _kMacControlsWidth : 8.0;
-    final trailingControlsPadding = Platform.isWindows
-        ? _kWindowsControlsWidth
-        : 8.0;
+    // Windows draws no buttons of its own with the title bar hidden: the
+    // WindowControls at the end of the strip are the app's.
+    final trailingControlsPadding = 8.0;
 
     return Column(
       children: [

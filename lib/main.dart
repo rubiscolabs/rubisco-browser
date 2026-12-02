@@ -136,7 +136,9 @@ Future<void> _runSingleWindow() async {
     );
 
     await windowManager.waitUntilReadyToShow(windowOptions, () async {
-      await windowManager.setMovable(false);
+      // Only macOS has it: elsewhere it is a missing method, which would end
+      // this before the window is shown.
+      if (Platform.isMacOS) await windowManager.setMovable(false);
       await windowManager.show();
       await windowManager.focus();
     });
