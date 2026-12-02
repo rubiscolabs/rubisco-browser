@@ -25,19 +25,33 @@ import 'package:rubisco_browser/features/windows/macos/mac_window_system.dart';
 import 'package:rubisco_browser/features/windows/macos/multi_window_app.dart';
 import 'package:rubisco_browser/features/windows/window_scope.dart';
 import 'package:rubisco_browser/features/windows/window_system.dart';
+import 'package:rubisco_browser/features/windows/windows/windows_multi_window_app.dart';
+import 'package:rubisco_browser/features/windows/windows/windows_window_system.dart';
 import 'package:window_manager/window_manager.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDownloads();
 
-  // macOS and Linux give each browser window a window of its own. Elsewhere the
-  // app is one window, or the screen. A Linux build without Flutter's windowing
-  // feature, which only the master channel has, is one window too.
+  // macOS, Linux and Windows give each browser window a window of its own.
+  // Elsewhere the app is one window, or the screen. A Linux or Windows build
+  // without Flutter's windowing feature, which only the master channel has, is
+  // one window too.
   if (Platform.isMacOS) {
     _runMultiWindow();
   } else if (Platform.isLinux && windowingIsAvailable) {
     _runLinuxMultiWindow();
+  } else if (Platform.isWindows) {
+    // The Windows runner makes no window of its own, so there is nothing to
+    // show this in but the log without windowing.
+    if (!windowingIsAvailable) {
+      throw UnsupportedError(
+        "Rubisco Browser needs Flutter's windowing feature on Windows. Use "
+        'the master channel with `flutter: config: enable-windowing: true` in '
+        'pubspec.yaml.',
+      );
+    }
+    _runWindowsMultiWindow();
   } else {
     await _runSingleWindow();
   }
@@ -116,6 +130,28 @@ void _runLinuxMultiWindow() {
     UncontrolledProviderScope(
       container: container,
       child: LinuxMultiWindowApp(system: windows),
+    ),
+  );
+}
+
+void _runWindowsMultiWindow() {
+  final windows = WindowsWindowSystem();
+  final container = _createContainer(windows);
+
+  // The same order as on macOS, for the same reasons.
+  final shell = container.read(browserShellProvider);
+  container.read(settingsProvider);
+  windows.onCloseRequested = shell.closeWindow;
+  windows.start(container);
+  container.read(extensionServiceProvider);
+  container.read(devToolsProvider);
+  unawaited(usePlatformPasskeys());
+  unawaited(ExternalLinks.instance.start(container));
+
+  runWidget(
+    UncontrolledProviderScope(
+      container: container,
+      child: WindowsMultiWindowApp(system: windows),
     ),
   );
 }

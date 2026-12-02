@@ -9,3 +9,4 @@ library;
 export 'src/geometry.dart';
 export 'src/macos/full_screen_observer.dart' show MacFullScreenObserver;
 export 'src/macos/mac_window.dart';
+export 'src/windows/win32.dart' show WinDesktop, WinWindow;
