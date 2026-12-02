@@ -163,6 +163,7 @@ class WindowsWindowSystem extends WindowSystem
   void _retire(WindowsBrowserWindow window) {
     _fullscreenListeners.remove(window.id);
     if (!window.controller.isDestroyed) window.native.setParked(true);
+    window.native.dispose();
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Not from inside the frame, and not at once: a window that closes as a

@@ -36,6 +36,41 @@ final class _MonitorInfo extends Struct {
 }
 
 final DynamicLibrary _user32 = DynamicLibrary.open('user32.dll');
+final DynamicLibrary _comctl32 = DynamicLibrary.open('comctl32.dll');
+
+// Window subclassing, which is how this hears of a window's messages without
+// the runner: a function that sees them first and hands on what it does not
+// answer.
+typedef _SubclassProc = IntPtr Function(
+  IntPtr hwnd,
+  Uint32 message,
+  IntPtr wparam,
+  IntPtr lparam,
+  IntPtr id,
+  IntPtr data,
+);
+final int Function(int, Pointer<NativeFunction<_SubclassProc>>, int, int)
+_setWindowSubclass = _comctl32
+    .lookupFunction<
+      Int32 Function(
+        IntPtr,
+        Pointer<NativeFunction<_SubclassProc>>,
+        IntPtr,
+        IntPtr,
+      ),
+      int Function(int, Pointer<NativeFunction<_SubclassProc>>, int, int)
+    >('SetWindowSubclass');
+final int Function(int, Pointer<NativeFunction<_SubclassProc>>, int)
+_removeWindowSubclass = _comctl32
+    .lookupFunction<
+      Int32 Function(IntPtr, Pointer<NativeFunction<_SubclassProc>>, IntPtr),
+      int Function(int, Pointer<NativeFunction<_SubclassProc>>, int)
+    >('RemoveWindowSubclass');
+final int Function(int, int, int, int) _defSubclassProc = _comctl32
+    .lookupFunction<
+      IntPtr Function(IntPtr, Uint32, IntPtr, IntPtr),
+      int Function(int, int, int, int)
+    >('DefSubclassProc');
 
 final int Function(int, Pointer<_Rect>) _getWindowRect = _user32
     .lookupFunction<
@@ -112,6 +147,7 @@ final int Function(int, int) _getWindow = _user32
     );
 
 const int _gwlStyle = -16;
+const int _wmNcCalcSize = 0x0083;
 const int _wsCaption = 0x00C00000;
 const int _swHide = 0;
 const int _swShowNoActivate = 4;
@@ -216,6 +252,8 @@ final class WinWindow {
 
   final int handle;
 
+  NativeCallable<_SubclassProc>? _subclass;
+
   bool get isVisible => _isWindowVisible(handle) != 0;
 
   bool get isMaximized => _isZoomed(handle) != 0;
@@ -277,9 +315,21 @@ final class WinWindow {
   }
 
   /// Takes the title bar away, and leaves the border that resizes the window.
+  ///
+  /// What is left is a frame at the top that nothing is drawn in, which is a
+  /// strip of the window's own colour above the app. The window is told that
+  /// what is drawn in starts at its very top.
   void useHiddenTitleBar() {
     final style = _getWindowLongPtr(handle, _gwlStyle);
     _setWindowLongPtr(handle, _gwlStyle, style & ~_wsCaption);
+    if (_subclass == null) {
+      final callable = NativeCallable<_SubclassProc>.isolateLocal(
+        _onMessage,
+        exceptionalReturn: 0,
+      );
+      _subclass = callable;
+      _setWindowSubclass(handle, callable.nativeFunction, 1, 0);
+    }
     _setWindowPos(
       handle,
       0,
@@ -289,6 +339,28 @@ final class WinWindow {
       0,
       _swpNoMove | _swpNoSize | _swpNoZOrder | _swpNoActivate | _swpFrameChanged,
     );
+  }
+
+  int _onMessage(int hwnd, int message, int wparam, int lparam, int id, int data) {
+    if (message == _wmNcCalcSize && wparam != 0 && _isZoomed(hwnd) == 0) {
+      // The first of the rectangles is the window's, which the default answer
+      // shrinks to what is inside the frame.
+      final rect = Pointer<_Rect>.fromAddress(lparam);
+      final top = rect.ref.top;
+      final result = _defSubclassProc(hwnd, message, wparam, lparam);
+      rect.ref.top = top;
+      return result;
+    }
+    return _defSubclassProc(hwnd, message, wparam, lparam);
+  }
+
+  /// Stops listening to the window, before it is destroyed.
+  void dispose() {
+    final callable = _subclass;
+    if (callable == null) return;
+    _subclass = null;
+    _removeWindowSubclass(handle, callable.nativeFunction, 1);
+    callable.close();
   }
 
   /// Keeps the window alive out of sight, or brings it back.
