@@ -169,10 +169,11 @@ jobs:
             --transform 's,^\.,rubisco-browser,S' -C "$BUNDLE" .
           ls -lh dist
 
-      - uses: actions/upload-artifact@v4
+      # Uploaded as it is: an artifact is otherwise zipped around the file.
+      - uses: actions/upload-artifact@v7
         with:
-          name: rubisco-browser-linux-x64-${{ env.BUILD_MODE }}
           path: dist/rubisco-browser-linux-x64.tar.gz
+          archive: false
           if-no-files-found: error
 
       - name: Publish GitHub release

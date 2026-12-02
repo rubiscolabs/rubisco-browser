@@ -26,6 +26,7 @@ enum BrowserCommand {
   zoomOut,
   resetZoom,
   bookmarkPage,
+  manageBookmarks,
   openSettings,
   viewSource,
   toggleTabLayout;
@@ -207,6 +208,19 @@ List<BrowserShortcut> _shortcutsFor(TargetPlatform platform) {
     primary(LogicalKeyboardKey.numpad0, BrowserCommand.resetZoom),
 
     primary(LogicalKeyboardKey.keyD, BrowserCommand.bookmarkPage),
+    // Chrome's keys for it.
+    if (apple)
+      primary(
+        LogicalKeyboardKey.keyB,
+        BrowserCommand.manageBookmarks,
+        alt: true,
+      )
+    else
+      primary(
+        LogicalKeyboardKey.keyO,
+        BrowserCommand.manageBookmarks,
+        shift: true,
+      ),
     primary(LogicalKeyboardKey.comma, BrowserCommand.openSettings),
     primary(LogicalKeyboardKey.keyU, BrowserCommand.viewSource, alt: apple),
     primary(

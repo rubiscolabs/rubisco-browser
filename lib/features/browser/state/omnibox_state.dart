@@ -47,20 +47,27 @@ class OmniboxProposal {
 }
 
 class BrowserOmniboxState {
+  /// Every bookmarked page, folders flattened.
   final List<BirdBookmark> bookmarks;
+  final BookmarkTree? _bookmarkTree;
   final List<OmniboxSuggestion> historySuggestions;
 
   const BrowserOmniboxState({
     this.bookmarks = const [],
+    BookmarkTree? bookmarkTree,
     this.historySuggestions = const [],
-  });
+  }) : _bookmarkTree = bookmarkTree;
+
+  BookmarkTree get bookmarkTree => _bookmarkTree ?? BookmarkTree.empty;
 
   BrowserOmniboxState copyWith({
     List<BirdBookmark>? bookmarks,
+    BookmarkTree? bookmarkTree,
     List<OmniboxSuggestion>? historySuggestions,
   }) {
     return BrowserOmniboxState(
       bookmarks: bookmarks ?? this.bookmarks,
+      bookmarkTree: bookmarkTree ?? _bookmarkTree,
       historySuggestions: historySuggestions ?? this.historySuggestions,
     );
   }
@@ -70,6 +77,14 @@ class BrowserOmniboxState {
 class BrowserOmnibox extends _$BrowserOmnibox {
   @override
   BrowserOmniboxState build() {
+    // Whatever changes the bookmarks, in whichever window, every one shows it.
+    final store = ref.watch(bookmarkStoreProvider);
+    void changed() => state = state.copyWith(
+      bookmarks: store.flat(),
+      bookmarkTree: store.tree,
+    );
+    store.addListener(changed);
+    ref.onDispose(() => store.removeListener(changed));
     return const BrowserOmniboxState();
   }
 
@@ -150,13 +165,12 @@ class BrowserOmnibox extends _$BrowserOmnibox {
   }
 
   void refreshBookmarks(LadybirdController controller) {
-    final bookmarks = ref
-        .read(bookmarkStoreProvider)
-        .bookmarks(
-          directory: controller.getProfileConfigDirectory(),
-          faviconPng: controller.getFaviconPngBase64,
-        );
-    state = state.copyWith(bookmarks: bookmarks);
+    final store = ref.read(bookmarkStoreProvider);
+    final bookmarks = store.bookmarks(
+      directory: controller.getProfileConfigDirectory(),
+      faviconPng: controller.getFaviconPngBase64,
+    );
+    state = state.copyWith(bookmarks: bookmarks, bookmarkTree: store.tree);
   }
 
   void refreshHistorySuggestionsFromEngine(
@@ -168,7 +182,33 @@ class BrowserOmnibox extends _$BrowserOmnibox {
     state = state.copyWith(historySuggestions: historySuggestions);
   }
 
+  /// The bookmark of the page [controller] shows, if it has one.
+  BookmarkLink? bookmarkFor(LadybirdController controller) =>
+      state.bookmarkTree.linkFor(normalizeUrl(controller.urlNotifier.value));
+
+  /// Bookmarks the page [controller] shows in [folderId], and returns the new
+  /// bookmark's id.
+  String? addBookmarkForView(
+    LadybirdController controller, {
+    String folderId = kBookmarkRootId,
+  }) {
+    refreshBookmarks(controller);
+    final url = normalizeUrl(controller.urlNotifier.value);
+    if (url.isEmpty) return null;
+    final store = ref.read(bookmarkStoreProvider);
+    return store.addLink(
+      url: url,
+      title: controller.titleNotifier.value,
+      faviconHash: controller.getViewFaviconHash(),
+      // The folder may have gone since it was last used.
+      folderId: store.tree.folder(folderId) == null
+          ? kBookmarkRootId
+          : folderId,
+    );
+  }
+
   void toggleBookmarkForCurrentView(LadybirdController controller) {
+    refreshBookmarks(controller);
     ref
         .read(bookmarkStoreProvider)
         .toggle(

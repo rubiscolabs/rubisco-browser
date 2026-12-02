@@ -67,6 +67,16 @@ jobs:
           clang-cl --version | grep -Eq 'clang version (2[2-9]|[3-9][0-9])\.' \
             || { echo "::error::clang-cl is older than 22"; exit 1; }
 
+      # Git Bash puts its own tools ahead of Visual Studio's, and one of them is
+      # a `link` that is not a linker. rustc runs `link.exe` by name for the
+      # MSVC target, so Git's has to go.
+      - name: Use Microsoft's linker
+        run: |
+          rm -f /usr/bin/link.exe
+          command -v link.exe
+          command -v link.exe | grep -q '/VC/Tools/MSVC/' \
+            || { echo "::error::link.exe is not Visual Studio's"; exit 1; }
+
       - uses: subosito/flutter-action@v2
         with:
           flutter-version: 2bad48cd01897ad3cec62ba19dcb72944e3aa50e
@@ -164,10 +174,11 @@ jobs:
           (cd "$BUNDLE" && 7z a -tzip "$GITHUB_WORKSPACE/dist/rubisco-browser-windows-x64.zip" . -bso0)
           ls -lh dist
 
-      - uses: actions/upload-artifact@v4
+      # Uploaded as it is: an artifact is otherwise zipped around the file.
+      - uses: actions/upload-artifact@v7
         with:
-          name: rubisco-browser-windows-x64-${{ env.BUILD_MODE }}
           path: dist/rubisco-browser-windows-x64.zip
+          archive: false
           if-no-files-found: error
 
       - name: Publish GitHub release

@@ -5,6 +5,7 @@ library;
 export 'package:bird_window/bird_window.dart'
     show ScreenPoint, ScreenRect, ScreenSize;
 
+export 'src/bookmarks.dart';
 export 'src/browser_session.dart';
 export 'src/find_in_page.dart';
 export 'src/key_claims.dart';

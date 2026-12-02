@@ -1108,6 +1108,17 @@ class LadybirdController {
   static bool _isSettingsUrl(String url) =>
       url == 'about:settings' || url.startsWith('about:settings#');
 
+  /// Whether the tab is on the app's bookmark manager, which is drawn over the
+  /// engine's own page at this address, or is on its way there.
+  bool get isOnBookmarksPage {
+    // Only the desktop has a page of the app's own to show.
+    if (Platform.isAndroid || Platform.isIOS) return false;
+    final url = urlNotifier.value.trim();
+    if (url == 'about:bookmarks') return true;
+    if (url.isNotEmpty && url != 'about:blank') return false;
+    return (_requestedUrl ?? initialUrl) == 'about:bookmarks';
+  }
+
   // The front page of the active search engine, e.g.
   // "https://duckduckgo.com/".
   String get homeUrl {

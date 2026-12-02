@@ -253,10 +253,18 @@ jobs:
           test "$(basename "$ARCHIVE")" = "${{ needs.plan.outputs.macos_asset }}"
           ls -lh dist
 
-      - uses: actions/upload-artifact@v4
+      # Each file as it is, so that nothing is zipped around the tarball. Their
+      # names begin with libbird-native-, which is what the publish job asks for.
+      - uses: actions/upload-artifact@v7
         with:
-          name: libbird-native-macos
-          path: dist/*
+          path: dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.sha256
+          archive: false
           if-no-files-found: error
 
   android:
@@ -401,10 +409,18 @@ jobs:
           test "$(basename "$ARCHIVE")" = "${{ needs.plan.outputs.android_asset }}"
           ls -lh dist
 
-      - uses: actions/upload-artifact@v4
+      # Each file as it is, so that nothing is zipped around the tarball. Their
+      # names begin with libbird-native-, which is what the publish job asks for.
+      - uses: actions/upload-artifact@v7
         with:
-          name: libbird-native-android
-          path: dist/*
+          path: dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.sha256
+          archive: false
           if-no-files-found: error
 
   linux:
@@ -524,10 +540,18 @@ jobs:
           test "$(basename "$ARCHIVE")" = "${{ needs.plan.outputs.linux_asset }}"
           ls -lh dist
 
-      - uses: actions/upload-artifact@v4
+      # Each file as it is, so that nothing is zipped around the tarball. Their
+      # names begin with libbird-native-, which is what the publish job asks for.
+      - uses: actions/upload-artifact@v7
         with:
-          name: libbird-native-linux
-          path: dist/*
+          path: dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.sha256
+          archive: false
           if-no-files-found: error
 
   windows:
@@ -567,6 +591,16 @@ jobs:
           clang-cl --version
           clang-cl --version | grep -Eq 'clang version (2[2-9]|[3-9][0-9])\.' \
             || { echo "::error::clang-cl is older than 22"; exit 1; }
+
+      # Git Bash puts its own tools ahead of Visual Studio's, and one of them is
+      # a `link` that is not a linker. rustc runs `link.exe` by name for the
+      # MSVC target, so Git's has to go.
+      - name: Use Microsoft's linker
+        run: |
+          rm -f /usr/bin/link.exe
+          command -v link.exe
+          command -v link.exe | grep -q '/VC/Tools/MSVC/' \
+            || { echo "::error::link.exe is not Visual Studio's"; exit 1; }
 
       # Ladybird's Qt build has files whose full path is over the 260 characters
       # that Microsoft's linker can open, which the checkout's own folder names
@@ -655,10 +689,18 @@ jobs:
           test "$(basename "$ARCHIVE")" = "${{ needs.plan.outputs.windows_asset }}"
           ls -lh dist
 
-      - uses: actions/upload-artifact@v4
+      # Each file as it is, so that nothing is zipped around the tarball. Their
+      # names begin with libbird-native-, which is what the publish job asks for.
+      - uses: actions/upload-artifact@v7
         with:
-          name: libbird-native-windows
-          path: dist/*
+          path: dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.sha256
+          archive: false
           if-no-files-found: error
 
   # Attaches whatever was built to the release for this fingerprint, creating it
@@ -675,7 +717,7 @@ jobs:
       TAG: ${{ needs.plan.outputs.tag }}
       FINGERPRINT: ${{ needs.plan.outputs.fingerprint }}
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: libbird-native-*
           path: dist

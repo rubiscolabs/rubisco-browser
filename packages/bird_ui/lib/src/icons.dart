@@ -30,6 +30,7 @@ enum BirdGlyph {
   plus,
   reload,
   chevronRight,
+  chevronsRight,
   chevronDown,
   chevronUp,
   twistyRight,
@@ -310,6 +311,9 @@ class _GlyphPainter extends CustomPainter {
         poly([13.4, 2.8, 13.2, 7, 9.2, 6.4]);
       case BirdGlyph.chevronRight:
         poly([6, 4, 10, 8, 6, 12]);
+      case BirdGlyph.chevronsRight:
+        poly([3.5, 4, 7.5, 8, 3.5, 12]);
+        poly([8.5, 4, 12.5, 8, 8.5, 12]);
       case BirdGlyph.chevronDown:
         poly([4, 6, 8, 10, 12, 6]);
       case BirdGlyph.chevronUp:

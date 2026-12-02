@@ -3,6 +3,10 @@ import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:rubisco_browser/features/bookmarks/bookmark_actions.dart';
+import 'package:rubisco_browser/features/bookmarks/bookmark_edit_requests.dart';
+import 'package:rubisco_browser/features/bookmarks/bookmark_star_button.dart';
+import 'package:rubisco_browser/features/bookmarks/bookmarks_bar.dart';
 import 'package:rubisco_browser/features/browser/state/address_focus.dart';
 import 'package:rubisco_browser/features/browser/state/find_in_page.dart';
 import 'package:rubisco_browser/features/devtools/browser_devtools.dart';
@@ -10,7 +14,6 @@ import 'package:rubisco_browser/features/browser/components/browser_context_menu
 import 'package:rubisco_browser/features/browser/components/desktop/downloads/downloads_button.dart';
 import 'package:rubisco_browser/features/browser/components/desktop/extensions/extensions_button.dart';
 import 'package:rubisco_browser/features/extensions/extension_action_buttons.dart';
-import 'package:rubisco_browser/features/browser/components/desktop/omnibox/omnibox_bookmarks_bar.dart';
 import 'package:rubisco_browser/features/browser/components/desktop/omnibox/omnibox_search_field.dart';
 import 'package:rubisco_browser/features/browser/state/tab_actions.dart';
 import 'package:rubisco_browser/features/windows/browser_shell.dart';
@@ -34,20 +37,10 @@ enum _ToolbarMenuAction {
   reload,
   openNextTab,
   openPreviousTab,
-  toggleBookmark,
-  openBookmark,
+  bookmarkPage,
+  manageBookmarks,
   toggleTabLayout,
   devTools,
-}
-
-class _ToolbarMenuSelection {
-  const _ToolbarMenuSelection.action(this.action) : bookmarkUrl = null;
-
-  const _ToolbarMenuSelection.openBookmark(this.bookmarkUrl)
-    : action = _ToolbarMenuAction.openBookmark;
-
-  final _ToolbarMenuAction action;
-  final String? bookmarkUrl;
 }
 
 // The omnibox is shared by every tab (each tab is the same route), so a tab
@@ -391,10 +384,6 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
     _commitNavigation(controller, target);
   }
 
-  void _openBookmark(LadybirdController controller, String url) {
-    _commitNavigation(controller, url);
-  }
-
   void _navigateToAdjacentTab({
     required LadybirdController currentTabController,
     required bool next,
@@ -416,7 +405,6 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
   List<BrowserContextMenuItem> _buildToolbarContextMenuItems(
     BrowserOmnibox omnibox,
     LadybirdController currentTabController,
-    List<BirdBookmark> bookmarks,
   ) {
     // Only the keys the window answers to are named.
     final isMac = defaultTargetPlatform == TargetPlatform.macOS;
@@ -432,7 +420,7 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
     }) {
       return BrowserContextMenuItem.action(
         label: label,
-        value: _ToolbarMenuSelection.action(action),
+        value: action,
         enabled: enabled,
         shortcut: shortcut,
       );
@@ -441,40 +429,12 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
     final normalizedUrl = omnibox.normalizeUrl(
       currentTabController.urlNotifier.value,
     );
-    final hasUrl = normalizedUrl.isNotEmpty;
-    final isBookmarked = omnibox.isBookmarked(
-      currentTabController.urlNotifier.value,
-    );
+    final canBookmark =
+        normalizedUrl.isNotEmpty &&
+        !currentTabController.isOnNewTabPage &&
+        !currentTabController.isOnBookmarksPage;
     final canGoBack = currentTabController.canGoBack();
     final canGoForward = currentTabController.canGoForward();
-
-    // final bookmarkItems = <BrowserContextMenuItem>[
-    //   actionItem(
-    //     action: _ToolbarMenuAction.toggleBookmark,
-    //     label: isBookmarked ? 'Remove Bookmark' : 'Add Bookmark',
-    //     enabled: hasUrl,
-    //   ),
-    // ];
-
-    // if (bookmarks.isEmpty) {
-    //   bookmarkItems.add(
-    //     const BrowserContextMenuItem.action(
-    //       label: 'No bookmarks yet',
-    //       value: null,
-    //       enabled: false,
-    //     ),
-    //   );
-    // } else {
-    //   final visibleBookmarks = bookmarks.take(6).toList(growable: false);
-    //   for (final bookmark in visibleBookmarks) {
-    //     bookmarkItems.add(
-    //       BrowserContextMenuItem.action(
-    //         label: bookmark.title,
-    //         value: _ToolbarMenuSelection.openBookmark(bookmark.url),
-    //       ),
-    //     );
-    //   }
-    // }
 
     final isVerticalLayout =
         ref.read(browserTabLayoutModeControllerProvider) ==
@@ -495,6 +455,20 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
         action: _ToolbarMenuAction.closeCurrentTab,
         label: 'Close Current Tab',
         shortcut: keys('W'),
+      ),
+      const BrowserContextMenuItem.separator(),
+      actionItem(
+        action: _ToolbarMenuAction.bookmarkPage,
+        label: omnibox.isBookmarked(currentTabController.urlNotifier.value)
+            ? 'Edit Bookmark…'
+            : 'Bookmark This Page…',
+        enabled: canBookmark,
+        shortcut: keys('D'),
+      ),
+      actionItem(
+        action: _ToolbarMenuAction.manageBookmarks,
+        label: 'Manage Bookmarks',
+        shortcut: isMac ? '⌥⌘B' : 'Ctrl+Shift+O',
       ),
       const BrowserContextMenuItem.separator(),
       actionItem(
@@ -550,7 +524,6 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
   Future<void> _showToolbarContextMenu(
     BrowserOmnibox omnibox,
     LadybirdController currentTabController,
-    List<BirdBookmark> bookmarks,
   ) async {
     final buttonContext = _toolbarMenuButtonKey.currentContext;
     if (buttonContext == null) return;
@@ -562,14 +535,10 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
     final selected = await BrowserContextMenuPresenter.show(
       context: context,
       anchorRect: buttonOrigin & buttonRenderObject.size,
-      items: _buildToolbarContextMenuItems(
-        omnibox,
-        currentTabController,
-        bookmarks,
-      ),
+      items: _buildToolbarContextMenuItems(omnibox, currentTabController),
     );
 
-    if (selected is _ToolbarMenuSelection) {
+    if (selected is _ToolbarMenuAction) {
       _onToolbarMenuSelected(omnibox, currentTabController, selected);
     }
   }
@@ -577,9 +546,9 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
   void _onToolbarMenuSelected(
     BrowserOmnibox omnibox,
     LadybirdController currentTabController,
-    _ToolbarMenuSelection selection,
+    _ToolbarMenuAction selection,
   ) {
-    switch (selection.action) {
+    switch (selection) {
       case _ToolbarMenuAction.newTab:
         BrowserTabActions.openNewTab(ref, context);
         break;
@@ -630,13 +599,15 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
         _omniboxFocusNode.unfocus();
         FindInPage.instance.open(currentTabController.viewId);
         break;
-      case _ToolbarMenuAction.toggleBookmark:
-        omnibox.toggleBookmarkForCurrentView(currentTabController);
+      case _ToolbarMenuAction.bookmarkPage:
+        BookmarkEditRequests.instance.request(currentTabController.viewId);
         break;
-      case _ToolbarMenuAction.openBookmark:
-        final bookmarkUrl = selection.bookmarkUrl;
-        if (bookmarkUrl == null || bookmarkUrl.isEmpty) return;
-        _openBookmark(currentTabController, bookmarkUrl);
+      case _ToolbarMenuAction.manageBookmarks:
+        BookmarkActions(
+          context: context,
+          tab: currentTabController,
+          navigate: (url) => _commitNavigation(currentTabController, url),
+        ).manage();
         break;
       case _ToolbarMenuAction.toggleTabLayout:
         ref.read(browserTabLayoutModeControllerProvider.notifier).toggle();
@@ -652,8 +623,10 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
     final colors = context.bird;
 
     final omniboxController = ref.read(browserOmniboxProvider.notifier);
-    final bookmarks = ref.watch(
-      browserOmniboxProvider.select((value) => value.bookmarks),
+    final hasBookmarks = ref.watch(
+      browserOmniboxProvider.select(
+        (value) => value.bookmarkTree.root.children.isNotEmpty,
+      ),
     );
     final currentTabController = widget.currentTabController;
 
@@ -704,29 +677,7 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
                     currentTabController.reload();
                   },
                 ),
-                ValueListenableBuilder<String>(
-                  valueListenable: currentTabController.urlNotifier,
-                  builder: (context, url, child) {
-                    final normalized = omniboxController.normalizeUrl(url);
-                    final isBookmarked = omniboxController.isBookmarked(url);
-                    return BirdToolbarButton(
-                      glyph: isBookmarked
-                          ? BirdGlyph.starFilled
-                          : BirdGlyph.star,
-                      color: isBookmarked ? colors.link : null,
-                      tooltip: isBookmarked
-                          ? 'Remove bookmark'
-                          : 'Add bookmark',
-                      onPressed: normalized.isEmpty || url == kNewTabUrl
-                          ? null
-                          : () {
-                              omniboxController.toggleBookmarkForCurrentView(
-                                currentTabController,
-                              );
-                            },
-                    );
-                  },
-                ),
+                BookmarkStarButton(tab: currentTabController),
                 const SizedBox(width: 8),
                 Expanded(
                   child: OmniboxSearchField(
@@ -764,22 +715,18 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
                     _showToolbarContextMenu(
                       omniboxController,
                       currentTabController,
-                      bookmarks,
                     );
                   },
                 ),
                 ?widget.trailing,
               ],
             ),
-            if (bookmarks.isNotEmpty) ...[
+            if (hasBookmarks) ...[
               const SizedBox(height: 4),
-              SizedBox(
-                width: double.infinity,
-                child: OmniboxBookmarksBar(
-                  bookmarks: bookmarks,
-                  onBookmarkTap: (url) =>
-                      _openBookmark(currentTabController, url),
-                ),
+              BookmarksBar(
+                tab: currentTabController,
+                onNavigate: (url) =>
+                    _commitNavigation(currentTabController, url),
               ),
             ],
           ],

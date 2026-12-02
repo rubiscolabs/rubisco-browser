@@ -1,6 +1,8 @@
 import 'package:bird_core/bird_core.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:rubisco_browser/features/bookmarks/bookmark_actions.dart';
+import 'package:rubisco_browser/features/bookmarks/bookmark_edit_requests.dart';
 import 'package:rubisco_browser/features/browser/shortcuts/browser_shortcuts.dart';
 import 'package:rubisco_browser/features/browser/state/address_focus.dart';
 import 'package:rubisco_browser/features/browser/state/find_in_page.dart';
@@ -92,10 +94,26 @@ bool runBrowserShortcut(
     case BrowserCommand.resetZoom:
       tab.stepPageZoom(0);
     case BrowserCommand.bookmarkPage:
-      if (isPopup || tab.isOnNewTabPage) return false;
-      ref
-          .read(browserOmniboxProvider.notifier)
-          .toggleBookmarkForCurrentView(tab);
+      if (isPopup || tab.isOnNewTabPage || tab.isOnBookmarksPage) {
+        return false;
+      }
+      final omnibox = ref.read(browserOmniboxProvider.notifier);
+      if (usesMobileInterface) {
+        omnibox.toggleBookmarkForCurrentView(tab);
+      } else if (!BookmarkEditRequests.instance.request(viewId)) {
+        // Nowhere to show it, as in fullscreen: only make sure it is kept.
+        omnibox.refreshBookmarks(tab);
+        if (omnibox.bookmarkFor(tab) == null) omnibox.addBookmarkForView(tab);
+      }
+    case BrowserCommand.manageBookmarks:
+      if (isPopup || usesMobileInterface) return false;
+      if (!tab.isOnBookmarksPage) {
+        if (tab.isOnNewTabPage) {
+          tab.navigate(kBookmarksUrl);
+        } else {
+          BrowserTabActions.openUrlInNewTab(ref, context, kBookmarksUrl);
+        }
+      }
     case BrowserCommand.openSettings:
       if (usesMobileInterface) {
         pushMobilePage<void>(context, const MobileSettingsPage());

@@ -19,6 +19,7 @@ import 'package:rubisco_browser/features/settings/settings_page.dart';
 import 'package:rubisco_browser/features/browser/state/fullscreen_mode.dart';
 import 'package:rubisco_browser/features/windows/window_scope.dart';
 import 'package:ladybird/ladybird.dart';
+import 'package:rubisco_browser/features/bookmarks/bookmark_manager_page.dart';
 
 class BrowserWindow extends ConsumerStatefulWidget {
   final int viewId;
@@ -316,6 +317,13 @@ class _BrowserWindowState extends ConsumerState<BrowserWindow>
                   ),
                 if (controller.isOnSettingsPage)
                   const Positioned.fill(child: SettingsPage()),
+                if (controller.isOnBookmarksPage)
+                  Positioned.fill(
+                    child: BookmarkManagerPage(
+                      key: ValueKey(controller.viewId),
+                      tab: controller,
+                    ),
+                  ),
               ],
             ),
           ),
