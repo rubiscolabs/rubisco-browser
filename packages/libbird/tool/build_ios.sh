@@ -4,10 +4,10 @@
 #   bash packages/libbird/tool/build_ios.sh              # for a device
 #   bash packages/libbird/tool/build_ios.sh simulator    # for the simulator
 #
-# The result is packages/libbird/ios/LadybirdKit.xcframework, which the plugin's
-# podspec links and embeds. Run it before `flutter run` on iOS, and again after
-# changing the engine or Ladybird. The first run builds every dependency for
-# iOS, which takes hours.
+# The result is packages/libbird/ios/LadybirdKit.framework, which the app and its
+# extensions link and the app embeds. The app's Xcode build runs this by itself
+# (through tool/xcode_ios_engine.sh), so there is usually no need to. The first
+# run builds every dependency for iOS, which takes hours.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -63,17 +63,12 @@ framework="${BUILD_DIR}/LadybirdKit.framework"
 
 # Ladybird's resources travel in the framework, where the app and each extension
 # find them (ios/native/resource_root.h).
-rm -rf "${framework}/Lagom"
 mkdir -p "${framework}/Lagom"
 for directory in fonts icons ladybird themes; do
-  cp -R "${LADYBIRD_DIR}/Base/res/${directory}" "${framework}/Lagom/"
+  rsync -a --delete "${LADYBIRD_DIR}/Base/res/${directory}" "${framework}/Lagom/"
 done
 
-# Replaces one slice of the xcframework and keeps the other, if it was built.
-slices=()
-for built in "${IOS_DIR}"/build/iphoneos/LadybirdKit.framework "${IOS_DIR}"/build/iphonesimulator/LadybirdKit.framework; do
-  [[ -f "${built}/LadybirdKit" ]] && slices+=(-framework "${built}")
-done
-rm -rf "${IOS_DIR}/LadybirdKit.xcframework"
-xcodebuild -create-xcframework "${slices[@]}" -output "${IOS_DIR}/LadybirdKit.xcframework"
-echo "Built ${IOS_DIR}/LadybirdKit.xcframework"
+# One place for the app to find it, holding the platform built last. Only what
+# changed is copied, so that Xcode does not embed and sign it again for nothing.
+rsync -a --delete "${framework}/" "${IOS_DIR}/LadybirdKit.framework/"
+echo "Built ${IOS_DIR}/LadybirdKit.framework"

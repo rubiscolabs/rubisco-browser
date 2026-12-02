@@ -17,8 +17,8 @@ as when flutter runs `pod install` automatically you cannot see build process. T
 To update Ladybird to a newer upstream commit, rebase `LADYBIRD_REF` in `third_party/ladybird.version` (the fork's `feat/flutterbird` branch, which is upstream master plus libbird's embedding hooks) onto upstream master, then set `LADYBIRD_REVISION` to the resulting commit and rerun your build. `libbird` will fetch the repository and move the checkout to the new pinned revision automatically.
 
 ## Native builds: compile locally, or use a prebuilt copy
-Compiling Ladybird and the engine takes hours. For macOS (Apple Silicon), Android (arm64) and Linux
-(x64) a prebuilt copy of the native code can be used instead, which makes a build take minutes and
+Compiling Ladybird and the engine takes hours. For macOS (Apple Silicon), iOS (arm64 devices),
+Android (arm64) and Linux (x64) a prebuilt copy of the native code can be used instead, which makes a build take minutes and
 needs no Rust, Ladybird checkout, or toolchain for Ladybird. (A Linux app still needs what any Flutter
 Linux app does, as the plugin is compiled with it.)
 
@@ -37,6 +37,9 @@ Pick one with `LIBBIRD_NATIVE_MODE`:
 LIBBIRD_NATIVE_MODE=prebuilt flutter run -d macos --release
 ```
 
+On iOS the same setting applies to the app's `LadybirdEngine` Xcode target. There is no copy for the
+simulator, which always compiles.
+
 To make a machine always use one, put the word in `packages/libbird/native_mode.local` (ignored by
 git). The environment variable wins over the file. Switching back and forth is safe: each platform
 build clears what the other left behind.
@@ -44,7 +47,8 @@ build clears what the other left behind.
 ### Which copy is the right one
 A copy is only valid for the source it was built from, so it is looked up by a *fingerprint* of the
 pinned Ladybird revision (`third_party/ladybird.version`) and the engine's own sources (`cpp/`, the
-Android CMake file and JNI sources, the podspec). Print it with:
+Android CMake file and JNI sources, the macOS podspec, and the iOS CMake file, native sources and
+build script). Print it with:
 
 ```sh
 packages/libbird/tool/libbird_native.sh fingerprint

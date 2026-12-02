@@ -95,7 +95,44 @@ end
 host = file_in(shared, "#{LIBBIRD}/App/LadybirdHelperHost.m")
 runner.source_build_phase.add_file_reference(host, true)
 
-framework = file_in(shared, "#{LIBBIRD}/LadybirdKit.xcframework")
+drop_file(project, 'LadybirdKit.xcframework')
+project.targets.each { |t| t.frameworks_build_phase&.files&.select { |f| f.file_ref.nil? }&.each(&:remove_from_project) if t.respond_to?(:frameworks_build_phase) }
+
+# The engine, built by a target of its own before anything that links it.
+framework = file_in(shared, "#{LIBBIRD}/LadybirdKit.framework")
+framework.last_known_file_type = 'wrapper.framework'
+engine = project.targets.find { |target| target.name == 'LadybirdEngine' }
+engine ||= project.new_aggregate_target('LadybirdEngine', [], :ios, DEPLOYMENT_TARGET)
+engine.build_configurations.each do |configuration|
+  settings = configuration.build_settings
+  settings['SDKROOT'] = 'iphoneos'
+  settings['IPHONEOS_DEPLOYMENT_TARGET'] = DEPLOYMENT_TARGET
+  settings['ENABLE_USER_SCRIPT_SANDBOXING'] = 'NO'
+end
+script = engine.shell_script_build_phases.find { |phase| phase.name == 'Build Ladybird Engine' }
+script ||= engine.new_shell_script_build_phase('Build Ladybird Engine')
+script.shell_script = "bash \"$SRCROOT/#{LIBBIRD.sub('/ios', '')}/tool/xcode_ios_engine.sh\"\n"
+# It decides for itself what is out of date. The output is what tells Xcode to
+# wait for it.
+script.always_out_of_date = '1'
+script.output_paths = ["$(SRCROOT)/#{LIBBIRD}/LadybirdKit.framework/LadybirdKit"]
+
+def link_engine(target, framework)
+  target.frameworks_build_phase.add_file_reference(framework, true)
+  target.build_configurations.each do |configuration|
+    paths = Array(configuration.build_settings['FRAMEWORK_SEARCH_PATHS'] || '$(inherited)')
+    path = "$(SRCROOT)/#{LIBBIRD}"
+    configuration.build_settings['FRAMEWORK_SEARCH_PATHS'] = paths | [path]
+  end
+end
+
+link_engine(runner, framework)
+runner.add_dependency(engine) unless runner.dependencies.any? { |d| d.target == engine }
+embedded = runner.copy_files_build_phases.find { |phase| phase.name == 'Embed Frameworks' }
+unless embedded.files_references.include?(framework)
+  file = embedded.add_file_reference(framework, true)
+  file.settings = { 'ATTRIBUTES' => %w[CodeSignOnCopy RemoveHeadersOnCopy] }
+end
 extension_source = file_in(shared, "#{LIBBIRD}/Extension/LadybirdHelperExtension.m")
 
 embed = runner.copy_files_build_phases.find { |phase| phase.name == 'Embed App Extensions' }
@@ -108,7 +145,8 @@ HELPERS.each do |name, helper|
   target.product_type = 'com.apple.product-type.app-extension'
   target.product_reference.explicit_file_type = 'wrapper.app-extension'
   target.source_build_phase.add_file_reference(extension_source, true)
-  target.frameworks_build_phase.add_file_reference(framework, true)
+  link_engine(target, framework)
+  target.add_dependency(engine) unless target.dependencies.any? { |d| d.target == engine }
 
   target.build_configurations.each do |configuration|
     settings = configuration.build_settings

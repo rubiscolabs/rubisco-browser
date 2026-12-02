@@ -23,18 +23,19 @@ rustup target add aarch64-apple-ios --toolchain 1.98.0
 ```
 
 ```bash
-bash packages/libbird/tool/build_ios.sh
+flutter run --release
 ```
 
-```bash
-flutter run
-```
-
-- The engine build makes `ios/LadybirdKit.xcframework`; the first one builds every
-  dependency for iOS and takes hours. Run it again after changing the engine.
-- `ios/Runner.xcodeproj` already has the four helper extensions.
-  `tool/setup_ios_project.rb` redoes that if the project is regenerated. Check
-  that signing is set for all five targets in Xcode.
+- The app's `LadybirdEngine` Xcode target runs `tool/xcode_ios_engine.sh` before
+  anything that links the engine. The first build compiles every dependency for
+  iOS and takes hours, with little to show for it in `flutter run`; to watch it,
+  run `bash packages/libbird/tool/build_ios.sh` first. Later builds only compile
+  what changed.
+- To use the copy CI built instead, see "Native builds" in the README
+  (`ios-arm64`, devices only).
+- `tool/setup_ios_project.rb` sets up the Xcode project (the engine target and
+  the four helper extensions) if it is regenerated. Check that signing is set for
+  the app and the extensions.
 
 Where it differs from the design below: there is no bootstrap server at all (each
 side makes its own port and XPC swaps them).

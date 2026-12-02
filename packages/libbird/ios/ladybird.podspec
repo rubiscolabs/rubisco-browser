@@ -1,8 +1,9 @@
 #
 # ladybird.podspec (iOS)
 #
-# The engine is built beforehand, by tool/build_ios.sh, into
-# LadybirdKit.xcframework here. See ../IOS_DESIGN.md for how it all fits.
+# The engine, LadybirdKit.framework, is not this pod's: the app's Xcode project
+# builds, links and embeds it (tool/setup_ios_project.rb), since CocoaPods can
+# only link a framework that exists when pods are installed. See ../IOS_DESIGN.md.
 #
 Pod::Spec.new do |s|
   s.name             = 'ladybird'
@@ -15,7 +16,6 @@ Pod::Spec.new do |s|
 
   s.source_files        = 'Classes/**/*'
   s.public_header_files = 'Classes/**/*.h'
-  s.vendored_frameworks = 'LadybirdKit.xcframework'
 
   # Apps may declare extension points of their own, which the helpers are, from
   # iOS 26.
@@ -27,8 +27,10 @@ Pod::Spec.new do |s|
   s.pod_target_xcconfig = {
     'DEFINES_MODULE'                    => 'YES',
     'EXCLUDED_ARCHS[sdk=iphonesimulator*]' => 'i386 x86_64',
-    # The plugin calls the engine, and CocoaPods links a vendored framework into
-    # the app but not into the plugin's own framework.
-    'OTHER_LDFLAGS'                     => '$(inherited) -framework "LadybirdKit"',
+    # The engine functions the plugin calls, found when the app loads: the app
+    # links LadybirdKit, which may not be built when the plugin is.
+    'OTHER_LDFLAGS'                     => '$(inherited) ' +
+      %w[get_latest_pixel_buffer get_frame_generation set_frame_callback tick_ladybird]
+        .map { |symbol| "-Wl,-U,_#{symbol}" }.join(' '),
   }
 end

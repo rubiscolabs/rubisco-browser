@@ -32,7 +32,8 @@ bool _buildsForIOS(BuildInput input) {
 
 Future<void> main(List<String> args) async {
   await build(args, (input, output) async {
-    // The iOS engine is built beforehand, by tool/build_ios.sh.
+    // The iOS app's Xcode build prepares the engine, through
+    // tool/xcode_ios_engine.sh.
     if (_buildsForIOS(input)) return;
 
     // On Windows the plugin's own CMake file does all of this, with the bash of

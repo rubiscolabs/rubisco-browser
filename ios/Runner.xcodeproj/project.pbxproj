@@ -6,38 +6,59 @@
 	objectVersion = 60;
 	objects = {
 
+/* Begin PBXAggregateTarget section */
+		41EBF1976B2C0A4F3DC81F9D /* LadybirdEngine */ = {
+			isa = PBXAggregateTarget;
+			buildConfigurationList = BD5582C93990485FDAB8111B /* Build configuration list for PBXAggregateTarget "LadybirdEngine" */;
+			buildPhases = (
+				10EA256E19BBF46AFA8317D1 /* Build Ladybird Engine */,
+			);
+			dependencies = (
+			);
+			name = LadybirdEngine;
+		};
+/* End PBXAggregateTarget section */
+
 /* Begin PBXBuildFile section */
 		0BFC81ECDE422CAA465F6562 /* LadybirdHelperExtension.m in Sources */ = {isa = PBXBuildFile; fileRef = 5A1CFE6B3259978714748CA7 /* LadybirdHelperExtension.m */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
+		213D5D7A18EFD902E022E9CA /* LadybirdKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F7E97AE7619D60CAD6B67C79 /* LadybirdKit.framework */; };
 		240C0AD431B0478A298EFD1B /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 30DD25DAB96B8EAC5B4A025F /* Foundation.framework */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		37370E2B090EA492EDD203D8 /* Pods_RunnerTests.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B5622C5B15BAD9D009BD77B6 /* Pods_RunnerTests.framework */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
 		3E07EDF99CE010BB2EA480DD /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 30DD25DAB96B8EAC5B4A025F /* Foundation.framework */; };
+		45B4C13FF29D49A0937CF487 /* LadybirdKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F7E97AE7619D60CAD6B67C79 /* LadybirdKit.framework */; };
 		506387284D1BFE6CDB81757B /* LadybirdHelperExtension.m in Sources */ = {isa = PBXBuildFile; fileRef = 5A1CFE6B3259978714748CA7 /* LadybirdHelperExtension.m */; };
+		52E6CC461777FC7264AD5629 /* LadybirdKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F7E97AE7619D60CAD6B67C79 /* LadybirdKit.framework */; };
 		54BDED6A173B6016EA4A68BA /* Pods_Runner.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E285BFDBD4E6073B0BA9335F /* Pods_Runner.framework */; };
 		621D4D2DC469D31F9C73992F /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 30DD25DAB96B8EAC5B4A025F /* Foundation.framework */; };
 		68630A9B42457D7C7B1335F0 /* LadybirdImageDecoder.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 9011A644AFE112AC4456BB9E /* LadybirdImageDecoder.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		71799141E85035B6956AF9F0 /* LadybirdWebContent.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 6691293A4A25B48D35C62571 /* LadybirdWebContent.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		71FE5B567B40D54402AFD0C8 /* LadybirdKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 04AA3714D2B4D12EE1CE27CF /* LadybirdKit.xcframework */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		770B4720B8E25FE185BC9A2E /* LadybirdHelperExtension.m in Sources */ = {isa = PBXBuildFile; fileRef = 5A1CFE6B3259978714748CA7 /* LadybirdHelperExtension.m */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
-		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
+		804D8683B82BC79745E67060 /* LadybirdKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F7E97AE7619D60CAD6B67C79 /* LadybirdKit.framework */; };
 		8EDD62938AC1FA1F12AF65EA /* LadybirdRequestServer.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A939526EC29692A46C49E3CC /* LadybirdRequestServer.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		97E57D144D413D74FA898AEF /* LadybirdKit.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = F7E97AE7619D60CAD6B67C79 /* LadybirdKit.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		9DEE79D9592A815BBF614501 /* LadybirdCompositor.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 680422E1E012566134B349A9 /* LadybirdCompositor.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
-		C1695D37DF76E9C9A32A08DC /* LadybirdKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 04AA3714D2B4D12EE1CE27CF /* LadybirdKit.xcframework */; };
 		C4C365AD2944A5FFB062135D /* LadybirdHelperExtension.m in Sources */ = {isa = PBXBuildFile; fileRef = 5A1CFE6B3259978714748CA7 /* LadybirdHelperExtension.m */; };
-		C669284DC346B7CFC611D053 /* LadybirdKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 04AA3714D2B4D12EE1CE27CF /* LadybirdKit.xcframework */; };
-		D83B35A7325BDA64791F8BDC /* LadybirdKit.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = 04AA3714D2B4D12EE1CE27CF /* LadybirdKit.xcframework */; };
+		DB973D895B850BBD88FD4DDC /* LadybirdKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = F7E97AE7619D60CAD6B67C79 /* LadybirdKit.framework */; };
 		DDFBE9DE0C512213A248F8A0 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 30DD25DAB96B8EAC5B4A025F /* Foundation.framework */; };
 		E5FE539B8E3EF52913BEFA43 /* LadybirdHelperHost.m in Sources */ = {isa = PBXBuildFile; fileRef = 0EE8961347BD2F4640C062EE /* LadybirdHelperHost.m */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		031662FD4292BB7AD4EE69A1 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 41EBF1976B2C0A4F3DC81F9D;
+			remoteInfo = LadybirdEngine;
+		};
 		2F3E260947E355F85D0FE7D6 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
@@ -66,6 +87,34 @@
 			remoteGlobalIDString = 82FD0A229AAA9E38EF14D0E0;
 			remoteInfo = LadybirdCompositor;
 		};
+		799820EAEF7908F00ED02AD4 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 41EBF1976B2C0A4F3DC81F9D;
+			remoteInfo = LadybirdEngine;
+		};
+		844218D0CFCB6805A50F5E1A /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 41EBF1976B2C0A4F3DC81F9D;
+			remoteInfo = LadybirdEngine;
+		};
+		9ABFE141977C526841499107 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 41EBF1976B2C0A4F3DC81F9D;
+			remoteInfo = LadybirdEngine;
+		};
+		9C1FD9B48FAE81F7358055BC /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 41EBF1976B2C0A4F3DC81F9D;
+			remoteInfo = LadybirdEngine;
+		};
 		BB30CA021B636BEBC7E50EAA /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
@@ -82,6 +131,7 @@
 			dstPath = "";
 			dstSubfolderSpec = 10;
 			files = (
+				97E57D144D413D74FA898AEF /* LadybirdKit.framework in Embed Frameworks */,
 			);
 			name = "Embed Frameworks";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -103,7 +153,6 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
-		04AA3714D2B4D12EE1CE27CF /* LadybirdKit.xcframework */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = wrapper.xcframework; name = LadybirdKit.xcframework; path = ../packages/libbird/ios/LadybirdKit.xcframework; sourceTree = "<group>"; };
 		0EE8961347BD2F4640C062EE /* LadybirdHelperHost.m */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.c.objc; name = LadybirdHelperHost.m; path = ../packages/libbird/ios/App/LadybirdHelperHost.m; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
@@ -136,6 +185,7 @@
 		BF7EF19B7E12B8CD939839F6 /* Pods-Runner.profile.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-Runner.profile.xcconfig"; path = "Target Support Files/Pods-Runner/Pods-Runner.profile.xcconfig"; sourceTree = "<group>"; };
 		E285BFDBD4E6073B0BA9335F /* Pods_Runner.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; includeInIndex = 0; path = Pods_Runner.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		F2664DE904691E50CAAC5342 /* Pods-RunnerTests.debug.xcconfig */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.xcconfig; name = "Pods-RunnerTests.debug.xcconfig"; path = "Target Support Files/Pods-RunnerTests/Pods-RunnerTests.debug.xcconfig"; sourceTree = "<group>"; };
+		F7E97AE7619D60CAD6B67C79 /* LadybirdKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = LadybirdKit.framework; path = ../packages/libbird/ios/LadybirdKit.framework; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -144,7 +194,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				DDFBE9DE0C512213A248F8A0 /* Foundation.framework in Frameworks */,
-				C1695D37DF76E9C9A32A08DC /* LadybirdKit.xcframework in Frameworks */,
+				52E6CC461777FC7264AD5629 /* LadybirdKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -161,7 +211,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				240C0AD431B0478A298EFD1B /* Foundation.framework in Frameworks */,
-				C669284DC346B7CFC611D053 /* LadybirdKit.xcframework in Frameworks */,
+				804D8683B82BC79745E67060 /* LadybirdKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -169,8 +219,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */,
 				54BDED6A173B6016EA4A68BA /* Pods_Runner.framework in Frameworks */,
+				213D5D7A18EFD902E022E9CA /* LadybirdKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -179,7 +229,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				3E07EDF99CE010BB2EA480DD /* Foundation.framework in Frameworks */,
-				D83B35A7325BDA64791F8BDC /* LadybirdKit.xcframework in Frameworks */,
+				45B4C13FF29D49A0937CF487 /* LadybirdKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -188,7 +238,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				621D4D2DC469D31F9C73992F /* Foundation.framework in Frameworks */,
-				71FE5B567B40D54402AFD0C8 /* LadybirdKit.xcframework in Frameworks */,
+				DB973D895B850BBD88FD4DDC /* LadybirdKit.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -291,9 +341,9 @@
 		F3EFBFC77EF4F984319EABB7 /* Ladybird */ = {
 			isa = PBXGroup;
 			children = (
-				04AA3714D2B4D12EE1CE27CF /* LadybirdKit.xcframework */,
 				0EE8961347BD2F4640C062EE /* LadybirdHelperHost.m */,
 				5A1CFE6B3259978714748CA7 /* LadybirdHelperExtension.m */,
+				F7E97AE7619D60CAD6B67C79 /* LadybirdKit.framework */,
 			);
 			name = Ladybird;
 			sourceTree = "<group>";
@@ -312,6 +362,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				AE0E250725D9377D434C583D /* PBXTargetDependency */,
 			);
 			name = LadybirdImageDecoder;
 			productName = LadybirdImageDecoder;
@@ -348,6 +399,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				D8C6D07BB86E2EBC426E13D8 /* PBXTargetDependency */,
 			);
 			name = LadybirdWebContent;
 			productName = LadybirdWebContent;
@@ -365,6 +417,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				18B9F79A59D2E1E24D973404 /* PBXTargetDependency */,
 			);
 			name = LadybirdCompositor;
 			productName = LadybirdCompositor;
@@ -392,6 +445,7 @@
 				FBCF36A2D76BDE5125296627 /* PBXTargetDependency */,
 				7752DE0A3D4418D58A63D0D3 /* PBXTargetDependency */,
 				D4EFBF438A1CB41C73DF8DF8 /* PBXTargetDependency */,
+				28972EE4261ABE3D21223C5C /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -412,6 +466,7 @@
 			buildRules = (
 			);
 			dependencies = (
+				A23146F27D0C9E336E586296 /* PBXTargetDependency */,
 			);
 			name = LadybirdRequestServer;
 			productName = LadybirdRequestServer;
@@ -460,6 +515,7 @@
 				82FD0A229AAA9E38EF14D0E0 /* LadybirdCompositor */,
 				EF075A9797D72BB7038F8F5D /* LadybirdRequestServer */,
 				1424284CC14F926704A0AF9C /* LadybirdImageDecoder */,
+				41EBF1976B2C0A4F3DC81F9D /* LadybirdEngine */,
 			);
 		};
 /* End PBXProject section */
@@ -514,6 +570,26 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
+		10EA256E19BBF46AFA8317D1 /* Build Ladybird Engine */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+			);
+			name = "Build Ladybird Engine";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(SRCROOT)/../packages/libbird/ios/LadybirdKit.framework/LadybirdKit",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "bash \"$SRCROOT/../packages/libbird/tool/xcode_ios_engine.sh\"\n";
+		};
 		1E29BFDF46703C7C06D616D8 /* [CP] Embed Pods Frameworks */ = {
 			isa = PBXShellScriptBuildPhase;
 			buildActionMask = 2147483647;
@@ -663,6 +739,18 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		18B9F79A59D2E1E24D973404 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = LadybirdEngine;
+			target = 41EBF1976B2C0A4F3DC81F9D /* LadybirdEngine */;
+			targetProxy = 799820EAEF7908F00ED02AD4 /* PBXContainerItemProxy */;
+		};
+		28972EE4261ABE3D21223C5C /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = LadybirdEngine;
+			target = 41EBF1976B2C0A4F3DC81F9D /* LadybirdEngine */;
+			targetProxy = 9ABFE141977C526841499107 /* PBXContainerItemProxy */;
+		};
 		331C8086294A63A400263BE5 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 97C146ED1CF9000F007C117D /* Runner */;
@@ -674,17 +762,35 @@
 			target = EF075A9797D72BB7038F8F5D /* LadybirdRequestServer */;
 			targetProxy = 501430FD1706210400442BE0 /* PBXContainerItemProxy */;
 		};
+		A23146F27D0C9E336E586296 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = LadybirdEngine;
+			target = 41EBF1976B2C0A4F3DC81F9D /* LadybirdEngine */;
+			targetProxy = 844218D0CFCB6805A50F5E1A /* PBXContainerItemProxy */;
+		};
 		AA136D6DB841B4605408B19C /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			name = LadybirdWebContent;
 			target = 536F19734BF429287BFE4140 /* LadybirdWebContent */;
 			targetProxy = BB30CA021B636BEBC7E50EAA /* PBXContainerItemProxy */;
 		};
+		AE0E250725D9377D434C583D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = LadybirdEngine;
+			target = 41EBF1976B2C0A4F3DC81F9D /* LadybirdEngine */;
+			targetProxy = 9C1FD9B48FAE81F7358055BC /* PBXContainerItemProxy */;
+		};
 		D4EFBF438A1CB41C73DF8DF8 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			name = LadybirdImageDecoder;
 			target = 1424284CC14F926704A0AF9C /* LadybirdImageDecoder */;
 			targetProxy = 2F3E260947E355F85D0FE7D6 /* PBXContainerItemProxy */;
+		};
+		D8C6D07BB86E2EBC426E13D8 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = LadybirdEngine;
+			target = 41EBF1976B2C0A4F3DC81F9D /* LadybirdEngine */;
+			targetProxy = 031662FD4292BB7AD4EE69A1 /* PBXContainerItemProxy */;
 		};
 		FBCF36A2D76BDE5125296627 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
@@ -723,6 +829,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -803,6 +913,10 @@
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = 847Y8L49YM;
 				ENABLE_BITCODE = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				INFOPLIST_FILE = Runner/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -866,6 +980,24 @@
 			};
 			name = Profile;
 		};
+		4EEFE65E5C1661408023483B /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 		5221695C25B671F6AFEC550D /* Profile */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -875,6 +1007,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -902,6 +1038,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -920,6 +1060,41 @@
 			};
 			name = Release;
 		};
+		6507CC858DD20FD8030CE555 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Profile;
+		};
+		69F169DB10C09162D3028F3F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = NO;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+				);
+				SDKROOT = iphoneos;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
 		8915D81531FD8D94E155DA84 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -929,6 +1104,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -956,6 +1135,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -983,6 +1166,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -1009,6 +1196,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -1149,6 +1340,10 @@
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = 847Y8L49YM;
 				ENABLE_BITCODE = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				INFOPLIST_FILE = Runner/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1172,6 +1367,10 @@
 				CURRENT_PROJECT_VERSION = "$(FLUTTER_BUILD_NUMBER)";
 				DEVELOPMENT_TEAM = 847Y8L49YM;
 				ENABLE_BITCODE = NO;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				INFOPLIST_FILE = Runner/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
@@ -1194,6 +1393,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -1221,6 +1424,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -1248,6 +1455,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -1274,6 +1485,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -1300,6 +1515,10 @@
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = 847Y8L49YM;
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"$(SRCROOT)/../packages/libbird/ios",
+				);
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = ../packages/libbird/ios/Extension/Info.plist;
 				IPHONEOS_DEPLOYMENT_TARGET = 26.2;
@@ -1366,6 +1585,16 @@
 				97C147061CF9000F007C117D /* Debug */,
 				97C147071CF9000F007C117D /* Release */,
 				249021D4217E4FDB00AE95B9 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BD5582C93990485FDAB8111B /* Build configuration list for PBXAggregateTarget "LadybirdEngine" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4EEFE65E5C1661408023483B /* Release */,
+				69F169DB10C09162D3028F3F /* Debug */,
+				6507CC858DD20FD8030CE555 /* Profile */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

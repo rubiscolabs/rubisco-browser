@@ -36,7 +36,8 @@ migrate_working_dir/
 /cpp/build
 /cpp/.cache
 /ios/build
-/ios/LadybirdKit.xcframework
+/ios/LadybirdKit.framework
+/ios/prebuilt
 /third_party/ladybird/
 /.vscode
 compile_commands.json

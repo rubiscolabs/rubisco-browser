@@ -1,6 +1,6 @@
 name: Native artifacts
 
-# Builds libbird's native code (Ladybird and the engine) for macOS, Android,
+# Builds libbird's native code (Ladybird and the engine) for macOS, iOS, Android,
 # Linux and Windows and attaches it to the release `libbird-native-<fingerprint>`, where
 # LIBBIRD_NATIVE_MODE=prebuilt and =auto fetch it from instead of compiling it
 # (see "Native builds" in packages/libbird/README.md).
@@ -18,6 +18,11 @@ on:
       - 'packages/libbird/android/CMakeLists.txt'
       - 'packages/libbird/android/src/main/cpp/**'
       - 'packages/libbird/macos/ladybird.podspec'
+      - 'packages/libbird/ios/CMakeLists.txt'
+      - 'packages/libbird/ios/native/**'
+      - 'packages/libbird/ios/triplets/**'
+      - 'packages/libbird/ios/Classes/LadybirdIOS.h'
+      - 'packages/libbird/tool/build_ios.sh'
       - 'packages/libbird/windows/CMakeLists.txt'
       - 'packages/libbird/third_party/ladybird.version'
       - 'packages/libbird/tool/libbird_native.sh'
@@ -27,7 +32,7 @@ on:
       platforms:
         description: Which platforms to build
         type: choice
-        options: [all, macos, android, linux, windows]
+        options: [all, macos, ios, android, linux, windows]
         default: all
       force:
         description: Rebuild a platform even if the release already has its artifact
@@ -56,10 +61,12 @@ jobs:
       fingerprint: ${{ steps.plan.outputs.fingerprint }}
       tag: ${{ steps.plan.outputs.tag }}
       macos_asset: ${{ steps.plan.outputs.macos_asset }}
+      ios_asset: ${{ steps.plan.outputs.ios_asset }}
       android_asset: ${{ steps.plan.outputs.android_asset }}
       linux_asset: ${{ steps.plan.outputs.linux_asset }}
       windows_asset: ${{ steps.plan.outputs.windows_asset }}
       build_macos: ${{ steps.plan.outputs.build_macos }}
+      build_ios: ${{ steps.plan.outputs.build_ios }}
       build_android: ${{ steps.plan.outputs.build_android }}
       build_linux: ${{ steps.plan.outputs.build_linux }}
       build_windows: ${{ steps.plan.outputs.build_windows }}
@@ -77,6 +84,7 @@ jobs:
           FINGERPRINT=$(bash "$NATIVE_TOOL" fingerprint)
           TAG=$(bash "$NATIVE_TOOL" tag)
           MACOS_ASSET=$(bash "$NATIVE_TOOL" asset-name macos-arm64)
+          IOS_ASSET=$(bash "$NATIVE_TOOL" asset-name ios-arm64)
           ANDROID_ASSET=$(bash "$NATIVE_TOOL" asset-name android-arm64-v8a)
           LINUX_ASSET=$(bash "$NATIVE_TOOL" asset-name linux-x64)
           WINDOWS_ASSET=$(bash "$NATIVE_TOOL" asset-name windows-x64)
@@ -96,6 +104,7 @@ jobs:
             fi
           }
           BUILD_MACOS=$(wanted macos "$MACOS_ASSET")
+          BUILD_IOS=$(wanted ios "$IOS_ASSET")
           BUILD_ANDROID=$(wanted android "$ANDROID_ASSET")
           BUILD_LINUX=$(wanted linux "$LINUX_ASSET")
           BUILD_WINDOWS=$(wanted windows "$WINDOWS_ASSET")
@@ -104,10 +113,12 @@ jobs:
             echo "fingerprint=$FINGERPRINT"
             echo "tag=$TAG"
             echo "macos_asset=$MACOS_ASSET"
+            echo "ios_asset=$IOS_ASSET"
             echo "android_asset=$ANDROID_ASSET"
             echo "linux_asset=$LINUX_ASSET"
             echo "windows_asset=$WINDOWS_ASSET"
             echo "build_macos=$BUILD_MACOS"
+            echo "build_ios=$BUILD_IOS"
             echo "build_android=$BUILD_ANDROID"
             echo "build_linux=$BUILD_LINUX"
             echo "build_windows=$BUILD_WINDOWS"
@@ -121,6 +132,7 @@ jobs:
             echo "| Platform | Build |"
             echo "|---|---|"
             echo "| macOS arm64 | $BUILD_MACOS |"
+            echo "| iOS arm64 | $BUILD_IOS |"
             echo "| Android arm64-v8a | $BUILD_ANDROID |"
             echo "| Linux x64 | $BUILD_LINUX |"
             echo "| Windows x64 | $BUILD_WINDOWS |"
@@ -255,6 +267,122 @@ jobs:
 
       # Each file as it is, so that nothing is zipped around the tarball. Their
       # names begin with libbird-native-, which is what the publish job asks for.
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.sha256
+          archive: false
+          if-no-files-found: error
+
+  ios:
+    needs: plan
+    if: needs.plan.outputs.build_ios == 'true'
+    # Cross compiled from Apple Silicon, for devices only.
+    runs-on: macos-26
+    timeout-minutes: 360
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 3G
+      SCCACHE_DIR: ${{ github.workspace }}/.sccache
+      SCCACHE_CACHE_SIZE: 2G
+      SCCACHE_IDLE_TIMEOUT: '0'
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      # Needs the iOS 26.2 SDK or later.
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
+
+      - name: Install build dependencies
+        run: |
+          df -h /
+          brew install \
+            autoconf autoconf-archive automake bash ccache cmake coreutils \
+            libtool llvm@22 nasm ninja pkg-config sccache unzip
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Fetch Ladybird source
+        run: bash packages/libbird/tool/ensure_ladybird_source.sh
+
+      - name: Install Rust toolchain pinned by Ladybird
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: |
+          CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$CHANNEL" --profile minimal --target aarch64-apple-ios
+          rustup default "$CHANNEL"
+          cargo --version
+
+      # Ladybird's setup action installs this for every non-Linux build.
+      - name: Install wasm-tools
+        run: |
+          VERSION=1.243.0
+          NAME="wasm-tools-${VERSION}-aarch64-macos"
+          curl --fail --location --retry 3 --output wasm-tools.tar.gz \
+            "https://github.com/bytecodealliance/wasm-tools/releases/download/v${VERSION}/${NAME}.tar.gz"
+          tar -xzf wasm-tools.tar.gz
+          echo "$GITHUB_WORKSPACE/$NAME" >> "$GITHUB_PATH"
+          rm wasm-tools.tar.gz
+
+      - name: Restore caches
+        uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            .ccache
+            .sccache
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: native-ios-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
+          restore-keys: |
+            native-ios-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
+            native-ios-
+
+      # The same script the app's Xcode build runs.
+      - name: Build the engine and Ladybird
+        run: bash packages/libbird/tool/build_ios.sh
+
+      # Save even if the build failed so a retry resumes from the caches.
+      - name: Save caches
+        if: always() && steps.cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .ccache
+            .sccache
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: native-ios-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
+
+      - name: Upload native build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-logs-ios
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/*.log
+            !${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/patch-*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ARCHIVE=$(bash "$NATIVE_TOOL" package ios-arm64 packages/libbird/ios dist)
+          test "$(basename "$ARCHIVE")" = "${{ needs.plan.outputs.ios_asset }}"
+          ls -lh dist
+
       - uses: actions/upload-artifact@v7
         with:
           path: dist/*.tar.gz
@@ -707,8 +835,8 @@ jobs:
   # if need be. A platform that failed does not hold back one that did: lookups
   # are per platform, so a release with only one of them is a fine release.
   publish:
-    needs: [plan, macos, android, linux, windows]
-    if: ${{ !cancelled() && (needs.macos.result == 'success' || needs.android.result == 'success' || needs.linux.result == 'success' || needs.windows.result == 'success') }}
+    needs: [plan, macos, ios, android, linux, windows]
+    if: ${{ !cancelled() && (needs.macos.result == 'success' || needs.ios.result == 'success' || needs.android.result == 'success' || needs.linux.result == 'success' || needs.windows.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write

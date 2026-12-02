@@ -2,7 +2,8 @@
 # Chooses between compiling libbird's native code (Ladybird and the engine) and
 # using a prebuilt copy of it, and fetches or packages the prebuilt copy.
 #
-# Every build step that has to decide (the macOS pod, the Android Gradle build,
+# Every build step that has to decide (the macOS pod, the iOS app's Xcode build,
+# the Android Gradle build,
 # the Linux plugin's CMake file, the Dart build hook) asks this script, so the decision is made one way.
 #
 #   libbird_native.sh mode [platform]           local or prebuilt, as resolved
@@ -16,7 +17,7 @@
 #                                               helpers under <root> find each
 #                                               other wherever <root> is
 #
-# Platforms: macos-arm64, android-arm64-v8a, linux-x64, windows-x64.
+# Platforms: macos-arm64, ios-arm64, android-arm64-v8a, linux-x64, windows-x64.
 #
 # The mode comes from, in this order:
 #   1. the LIBBIRD_NATIVE_MODE environment variable,
@@ -100,8 +101,8 @@ sha256_of_stdin() {
 
 validate_platform() {
   case "$1" in
-    macos-arm64 | android-arm64-v8a | linux-x64 | windows-x64) ;;
-    *) die "unknown platform '$1' (expected macos-arm64, android-arm64-v8a, linux-x64 or windows-x64)" ;;
+    macos-arm64 | ios-arm64 | android-arm64-v8a | linux-x64 | windows-x64) ;;
+    *) die "unknown platform '$1' (expected macos-arm64, ios-arm64, android-arm64-v8a, linux-x64 or windows-x64)" ;;
   esac
 }
 
@@ -138,7 +139,8 @@ native_fingerprint() {
 # files) cannot make its fingerprint differ from CI's. Without git, as when the
 # package comes from pub.dev, it is what is there.
 fingerprint_files() {
-  local paths=(cpp android/src/main/cpp android/CMakeLists.txt macos/ladybird.podspec windows/CMakeLists.txt)
+  local paths=(cpp android/src/main/cpp android/CMakeLists.txt macos/ladybird.podspec windows/CMakeLists.txt
+    ios/CMakeLists.txt ios/native ios/triplets ios/Classes/LadybirdIOS.h tool/build_ios.sh)
   if git -C "${PACKAGE_ROOT}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     git -C "${PACKAGE_ROOT}" ls-files --cached --others --exclude-standard -- "${paths[@]}"
   else
@@ -242,6 +244,9 @@ required_entries() {
   case "$1" in
     macos-arm64)
       echo "libengine.dylib libraries binaries/ladybird-render binaries/ladybird-net res"
+      ;;
+    ios-arm64)
+      echo "LadybirdKit.framework/LadybirdKit LadybirdKit.framework/Info.plist LadybirdKit.framework/Lagom"
       ;;
     android-arm64-v8a)
       echo "ladybirdHelperJniLibs/arm64-v8a/libengine.so" \
@@ -418,6 +423,16 @@ relocate_linux() {
   log "relocated ${#patched[@]} files under ${root}"
 }
 
+# <ios_dir> is packages/libbird/ios, where tool/build_ios.sh leaves the framework.
+package_ios_stage() {
+  local ios_dir="$1" stage="$2"
+  [[ -f "${ios_dir}/LadybirdKit.framework/LadybirdKit" ]] || die "no LadybirdKit.framework in ${ios_dir}"
+  # The simulator's build lands in the same place, and is not what a device runs.
+  xcrun vtool -show-build "${ios_dir}/LadybirdKit.framework/LadybirdKit" | grep -qiE 'platform (IOS|2)$' ||
+    die "the framework in ${ios_dir} was not built for devices"
+  cp -R "${ios_dir}/LadybirdKit.framework" "${stage}/"
+}
+
 # <build_dir> is where cpp/CMakeLists.txt was built, which holds the engine. The
 # rest comes from Ladybird's build tree, the same files linux/CMakeLists.txt
 # bundles after a local build.
@@ -490,13 +505,15 @@ package_artifact() {
   TEMP_DIRS+=("${manifest_dir}")
 
   local root="${source}"
-  if [[ "${platform}" == android-arm64-v8a || "${platform}" == linux-x64 || "${platform}" == windows-x64 ]]; then
+  if [[ "${platform}" != macos-arm64 ]]; then
     stage="$(mktemp -d)"
     TEMP_DIRS+=("${stage}")
     if [[ "${platform}" == linux-x64 ]]; then
       package_linux_stage "${source}" "${stage}"
     elif [[ "${platform}" == windows-x64 ]]; then
       package_windows_stage "${source}" "${stage}"
+    elif [[ "${platform}" == ios-arm64 ]]; then
+      package_ios_stage "${source}" "${stage}"
     else
       package_android_stage "${source}" "${stage}"
     fi
