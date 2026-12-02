@@ -22,7 +22,7 @@ When doing a clean build of Rubisco Browser on any device, you may run into buil
 There is a system to download prebuilt objects for Android, macOS and Linux (x64, Ubuntu 26.04 or a system as new), however, I do not default to that as they may not always be available. If you would like to try this, create or edit the native_mode.local file in `packages/libbird`, and set the contents to `prebuilt`. You can switch between compiling locally by changing that file contents to `local`. Later I will default to downloading objects, as compiling ladybird is a bit of a task and requires a lot of environment configuration.
 
 ## Support / Completeness
-Development is rapid, between both Rubisco Browser and Ladybird, so this may be out of date. Features generally are as follows;
+Development is rapid, between both Rubisco Browser and Ladybird, so this may be out of date. Features generally are as follows:
 
 - 🟩 General browsing on Android and macOS, multiple tab support
 - 🟩 Multi window, split off and merge tabs between different windows
