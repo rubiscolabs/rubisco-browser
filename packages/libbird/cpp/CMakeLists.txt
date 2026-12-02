@@ -50,8 +50,11 @@ elseif (WIN32)
     #     py Meta\ladybird.py build        (in an "x64 Native Tools" prompt)
     #
     # or here, by setting LIBBIRD_BUILD_LADYBIRD to 1 in an environment that has it.
+    # With it set the build runs every time, which costs nothing when nothing in
+    # Ladybird changed and is what picks up a change that did. Without it a
+    # Ladybird that has been built is used as it is.
     set(LADYBIRD_OUT_DIR "${LADYBIRD_DIR}/Build/release")
-    if (NOT EXISTS "${LADYBIRD_OUT_DIR}/bin")
+    if ("$ENV{LIBBIRD_BUILD_LADYBIRD}" STREQUAL "1" OR NOT EXISTS "${LADYBIRD_OUT_DIR}/bin")
         if ("$ENV{LIBBIRD_BUILD_LADYBIRD}" STREQUAL "1")
             find_program(LIBBIRD_PYTHON NAMES py python3 python REQUIRED)
             execute_process(
