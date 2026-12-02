@@ -61,6 +61,10 @@ class LadybirdTexture : public std::enable_shared_from_this<LadybirdTexture> {
   // ANGLE's device, which only the render thread can find out.
   ID3D11Device* AngleDevice();
 
+  // The experiment: hand Flutter the engine's NT shared handle as it is, as a
+  // DXGI shared handle surface, with no device of ours and no copy.
+  const FlutterDesktopGpuSurfaceDescriptor* ObtainSharedHandle();
+
   const FlutterDesktopGpuSurfaceDescriptor* ObtainFromD3DFrame(
       ID3D11Device* device);
   const FlutterDesktopGpuSurfaceDescriptor* ObtainFromBitmap(
@@ -81,7 +85,28 @@ class LadybirdTexture : public std::enable_shared_from_this<LadybirdTexture> {
   std::mutex mutex_;
   ID3D11Device* angle_device_ = nullptr;
   bool copies_ = false;
+  // LADYBIRD_WINDOWS_FRAME_MODE: unset is "shared", a copy into a texture of
+  // the plugin's own that Flutter is given by legacy shared handle. "handle"
+  // gives the engine's NT handle as it is (ANGLE refuses it), "copy" and
+  // "angle" need ANGLE's device (which this Flutter does not give out).
+  bool passes_handles_ = false;
+  bool shares_copy_ = true;
+  Microsoft::WRL::ComPtr<ID3D11Device> own_device_;
+  Microsoft::WRL::ComPtr<ID3D11Query> copy_done_query_;
+  HANDLE shared_handle_ = nullptr;  // of copy_target_, owned by that texture
+  bool EnsureOwnDevice();
+  // Draws source into target (BGRA, which is what ANGLE takes from a shared
+  // handle; CopyResource cannot change a texture's format).
+  bool ConvertInto(ID3D11Texture2D* source, ID3D11Texture2D* target);
+  Microsoft::WRL::ComPtr<ID3D11VertexShader> convert_vs_;
+  Microsoft::WRL::ComPtr<ID3D11PixelShader> convert_ps_;
+  struct HeldHandle {
+    uint64_t buffer_id = 0;
+    HANDLE handle = nullptr;
+  };
+  std::vector<HeldHandle> held_handles_;
   bool logged_no_device_ = false;
+  bool logged_handle_ = false;
   std::vector<Opened> opened_;
   uint64_t known_buffer_id_ = 0;
   Microsoft::WRL::ComPtr<ID3D11Texture2D> current_;
