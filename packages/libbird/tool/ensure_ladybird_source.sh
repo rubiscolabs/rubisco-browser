@@ -23,17 +23,20 @@ current_status=""
 mkdir -p "${PACKAGE_ROOT}/third_party"
 
 # If the directory exists but has no .git of its own it is either an empty
-# placeholder inside a parent git repo or was never cloned.  Remove it so the
-# clone step below can proceed cleanly.
+# placeholder inside a parent git repo or was never cloned. An empty one is
+# cloned into as it is: on Windows it can be a junction to a short path, which
+# removing would take away. One with things in it is not for this to touch.
+needs_clone_into_existing=0
 if [[ -d "${LADYBIRD_DIR}" && ! -e "${LADYBIRD_DIR}/.git" ]]; then
-  rmdir "${LADYBIRD_DIR}" 2>/dev/null || {
+  if [[ -n "$(ls -A "${LADYBIRD_DIR}")" ]]; then
     echo "Ladybird directory exists but is not a git checkout and is not empty: ${LADYBIRD_DIR}" >&2
     echo "Remove it and rerun the build so libbird can clone a fresh checkout." >&2
     exit 1
-  }
+  fi
+  needs_clone_into_existing=1
 fi
 
-if [[ -d "${LADYBIRD_DIR}" ]]; then
+if [[ -d "${LADYBIRD_DIR}" && "${needs_clone_into_existing}" -eq 0 ]]; then
   if ! git -C "${LADYBIRD_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     echo "Existing Ladybird directory is not a git checkout: ${LADYBIRD_DIR}" >&2
     echo "Remove it and rerun the build so libbird can clone a fresh checkout." >&2
@@ -49,7 +52,7 @@ if [[ -d "${LADYBIRD_DIR}" ]]; then
   fi
 fi
 
-if [[ ! -d "${LADYBIRD_DIR}" ]]; then
+if [[ ! -d "${LADYBIRD_DIR}" || "${needs_clone_into_existing}" -eq 1 ]]; then
   git clone --filter=blob:none --branch "${LADYBIRD_REF}" "${LADYBIRD_REPOSITORY}" "${LADYBIRD_DIR}"
 else
   current_remote="$(git -C "${LADYBIRD_DIR}" remote get-url origin 2>/dev/null || true)"

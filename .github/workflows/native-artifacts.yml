@@ -568,6 +568,18 @@ jobs:
           clang-cl --version | grep -Eq 'clang version (2[2-9]|[3-9][0-9])\.' \
             || { echo "::error::clang-cl is older than 22"; exit 1; }
 
+      # Ladybird's Qt build has files whose full path is over the 260 characters
+      # that Microsoft's linker can open, which the checkout's own folder names
+      # (D:\<repo>\<repo>\packages\...) use up. The checkout is made at a
+      # short path instead, and the repository sees it where it expects it.
+      - name: Put Ladybird at a short path
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\lb | Out-Null
+          $link = "packages/libbird/third_party/ladybird"
+          if (Test-Path $link) { Remove-Item $link -Force -Recurse }
+          New-Item -ItemType Junction -Path $link -Target C:\lb | Out-Null
+
       - name: Fetch Ladybird source
         run: bash packages/libbird/tool/ensure_ladybird_source.sh
 
