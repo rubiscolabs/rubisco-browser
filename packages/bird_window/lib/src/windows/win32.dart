@@ -107,6 +107,14 @@ final int Function(int) _getAsyncKeyState = _user32
     .lookupFunction<Int16 Function(Int32), int Function(int)>(
       'GetAsyncKeyState',
     );
+final int Function(int) _getDpiForWindow = _user32
+    .lookupFunction<Uint32 Function(IntPtr), int Function(int)>(
+      'GetDpiForWindow',
+    );
+final int Function(int, int) _getSystemMetricsForDpi = _user32
+    .lookupFunction<Int32 Function(Int32, Uint32), int Function(int, int)>(
+      'GetSystemMetricsForDpi',
+    );
 final int Function() _getDpiForSystem = _user32
     .lookupFunction<Uint32 Function(), int Function()>('GetDpiForSystem');
 // A POINT is two 32-bit integers, which x64 Windows passes in one register.
@@ -119,15 +127,6 @@ final int Function(int, Pointer<_MonitorInfo>) _getMonitorInfo = _user32
       Int32 Function(IntPtr, Pointer<_MonitorInfo>),
       int Function(int, Pointer<_MonitorInfo>)
     >('GetMonitorInfoW');
-final int Function(int, int) _getWindowLongPtr = _user32
-    .lookupFunction<IntPtr Function(IntPtr, Int32), int Function(int, int)>(
-      'GetWindowLongPtrW',
-    );
-final int Function(int, int, int) _setWindowLongPtr = _user32
-    .lookupFunction<
-      IntPtr Function(IntPtr, Int32, IntPtr),
-      int Function(int, int, int)
-    >('SetWindowLongPtrW');
 final int Function(int, int, int, int) _sendMessage = _user32
     .lookupFunction<
       IntPtr Function(IntPtr, Uint32, IntPtr, IntPtr),
@@ -146,9 +145,9 @@ final int Function(int, int) _getWindow = _user32
       'GetWindow',
     );
 
-const int _gwlStyle = -16;
+const int _smCySizeFrame = 33;
+const int _smCxPaddedBorder = 92;
 const int _wmNcCalcSize = 0x0083;
-const int _wsCaption = 0x00C00000;
 const int _swHide = 0;
 const int _swShowNoActivate = 4;
 const int _swRestore = 9;
@@ -314,14 +313,12 @@ final class WinWindow {
     );
   }
 
-  /// Takes the title bar away, and leaves the border that resizes the window.
-  ///
-  /// What is left is a frame at the top that nothing is drawn in, which is a
-  /// strip of the window's own colour above the app. The window is told that
-  /// what is drawn in starts at its very top.
+  /// Takes the title bar away without taking away what makes it a window of
+  /// Windows': the animations of minimizing, maximizing and restoring, and
+  /// snapping, are only had by a window that has a caption and the buttons'
+  /// styles. So the window keeps its style, and what Flutter draws in is made
+  /// to cover the caption instead (see [_onMessage]).
   void useHiddenTitleBar() {
-    final style = _getWindowLongPtr(handle, _gwlStyle);
-    _setWindowLongPtr(handle, _gwlStyle, style & ~_wsCaption);
     if (_subclass == null) {
       final callable = NativeCallable<_SubclassProc>.isolateLocal(
         _onMessage,
@@ -342,13 +339,25 @@ final class WinWindow {
   }
 
   int _onMessage(int hwnd, int message, int wparam, int lparam, int id, int data) {
-    if (message == _wmNcCalcSize && wparam != 0 && _isZoomed(hwnd) == 0) {
+    if (message == _wmNcCalcSize && wparam != 0) {
       // The first of the rectangles is the window's, which the default answer
-      // shrinks to what is inside the frame.
+      // shrinks to what is inside the frame and below the caption.
       final rect = Pointer<_Rect>.fromAddress(lparam);
       final top = rect.ref.top;
       final result = _defSubclassProc(hwnd, message, wparam, lparam);
-      rect.ref.top = top;
+      if (_isZoomed(hwnd) == 0) {
+        // Nothing is left of the frame at the top, nor of the caption.
+        rect.ref.top = top;
+      } else {
+        // A maximized window is as much outside the screen as its frame is
+        // thick, and what is drawn in has to be on the screen: only the
+        // caption is given back.
+        final dpi = _getDpiForWindow(hwnd);
+        rect.ref.top =
+            top +
+            _getSystemMetricsForDpi(_smCySizeFrame, dpi) +
+            _getSystemMetricsForDpi(_smCxPaddedBorder, dpi);
+      }
       return result;
     }
     return _defSubclassProc(hwnd, message, wparam, lparam);
