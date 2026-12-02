@@ -25,13 +25,14 @@ Linux app does, as the plugin is compiled with it.)
 The Linux copy is built on Ubuntu 26.04, so it needs a system at least as new: an older glibc cannot
 load it.
 
-Pick one with `LIBBIRD_NATIVE_MODE`:
+By default a build uses the copy CI made, and compiles only when there is none, saying so in a
+warning. `LIBBIRD_NATIVE_MODE` chooses otherwise:
 
 | Mode       | What happens                                                                                  |
 |------------|-----------------------------------------------------------------------------------------------|
-| `local`    | Compile here. This is the default, and what the sections above describe.                    |
-| `prebuilt` | Use the copy built by CI. Fails with a message if there is none, rather than quietly compiling. |
-| `auto`     | Use the copy if there is one for this exact source, and compile otherwise.                    |
+| `auto`     | The default. Use the copy if there is one for this exact source; otherwise warn and compile. It also warns and compiles when the Ladybird checkout has uncommitted changes or commits past the pin, which no copy holds. |
+| `prebuilt` | Use the copy built by CI. Fails with a message if there is none, rather than compiling. |
+| `local`    | Always compile here, as the sections above describe.                                    |
 
 ```sh
 LIBBIRD_NATIVE_MODE=prebuilt flutter run -d macos --release

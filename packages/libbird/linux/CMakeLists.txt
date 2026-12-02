@@ -82,6 +82,11 @@ else()
   set(LADYBIRD_SHARE_DIR "${LADYBIRD_DIR}/Build/release/share")
 endif()
 
+# Only Ladybird's command-line `js` uses libedit. Mesa may too, of the system's,
+# and ours needs a libncurses that not every system has. Filtered here so that it
+# is left out of a prebuilt copy that holds it as well.
+list(FILTER LADYBIRD_LIBS EXCLUDE REGEX "libedit\\.so")
+
 install(PROGRAMS ${LADYBIRD_LIBEXEC} DESTINATION "libexec" COMPONENT Runtime)
 install(DIRECTORY "${LADYBIRD_SHARE_DIR}" DESTINATION "." COMPONENT Runtime)
 

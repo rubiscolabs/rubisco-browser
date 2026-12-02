@@ -3,6 +3,7 @@
 // ignore_for_file: implementation_imports, invalid_use_of_internal_member
 
 import 'dart:async';
+import 'dart:ffi' as ffi;
 import 'dart:math' as math;
 import 'dart:ui'
     show AppExitType, ViewFocusDirection, ViewFocusEvent, ViewFocusState;
@@ -16,6 +17,14 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rubisco_browser/features/windows/linux/linux_tab_drag.dart';
 import 'package:rubisco_browser/features/windows/window_system.dart';
+
+/// Keeps a Wayland compositor from giving a window a title bar of its own; in
+/// the app's own executable, see `linux/runner/my_application.cc`.
+final void Function(ffi.Pointer<ffi.Void>) _drawOwnTitleBar =
+    ffi.DynamicLibrary.process().lookupFunction<
+      ffi.Void Function(ffi.Pointer<ffi.Void>),
+      void Function(ffi.Pointer<ffi.Void>)
+    >('rubisco_draw_own_title_bar');
 
 /// One browser window: Flutter's window and the `GtkWindow` under it.
 class LinuxBrowserWindow {
@@ -169,7 +178,10 @@ class LinuxWindowSystem extends WindowSystem with ChangeNotifier {
     final linux = controller as WindowControllerLinux;
     // The window shows itself once Flutter has drawn into it, so it is dressed
     // before anyone sees it.
-    if (!isPopup) linux.setDecorated(false);
+    if (!isPopup) {
+      linux.setDecorated(false);
+      _drawOwnTitleBar(ffi.Pointer.fromAddress(linux.windowHandle.address));
+    }
 
     final window = LinuxBrowserWindow._(
       model.id,
@@ -312,7 +324,8 @@ class LinuxWindowSystem extends WindowSystem with ChangeNotifier {
   bool get drawsWindowControls => true;
 
   @override
-  void minimize(int windowId) => _window(windowId)?.controller.setMinimized(true);
+  void minimize(int windowId) =>
+      _window(windowId)?.controller.setMinimized(true);
 
   @override
   bool isMaximized(int windowId) =>

@@ -19,7 +19,7 @@ You will need flutter master, with the new windowing api experiment enabled.
 
 When doing a clean build of Rubisco Browser on any device, you may run into build errors in general. What I recommend you to is to navigate to `packages/libbird/third_party/ladybird/Meta` and run `ladybird.py run`, if this happens. This will isolate any build issues, since there's a lot that can go wrong here.
 
-There is a system to download prebuilt objects for Android, macOS and Linux (x64, Ubuntu 26.04 or a system as new), however, I do not default to that as they may not always be available. If you would like to try this, create or edit the native_mode.local file in `packages/libbird`, and set the contents to `prebuilt`. You can switch between compiling locally by changing that file contents to `local`. Later I will default to downloading objects, as compiling ladybird is a bit of a task and requires a lot of environment configuration.
+There is a system to download prebuilt objects for the browser engine, since compiling takes a long time, is difficult to setup, and is generally annoying if you don't intend on modifying ladybird itself. However, if the action has not completed, or if it failed, it will fall back to a local build. In that case, unless the action build has failed, it's generally recommended that you wait until it's completed unless you intend on developing and modifying the engine.
 
 ## Support / Completeness
 Development is rapid, between both Rubisco Browser and Ladybird, so this may be out of date. Features generally are as follows:
@@ -36,5 +36,3 @@ Development is rapid, between both Rubisco Browser and Ladybird, so this may be 
 - 🟥 DRM Support (Youtube TV, etc). Websites that use DRM for video playback don't work currently. I am attempting to get access to Widevine, however access to such is notoriously not guaranteed. I may look into other avenues for playing DRM content.
 
 And in general, there's going to be a lot of quirks for a while that are difficult to categorize. Even if I labeled something as unsupported, do feel free to make a [new issue](https://github.com/rubiscolabs/rubisco-browser/issues/new), such that I can prioritze and gather interest. 
-
-

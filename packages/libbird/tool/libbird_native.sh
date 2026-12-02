@@ -22,13 +22,15 @@
 # The mode comes from, in this order:
 #   1. the LIBBIRD_NATIVE_MODE environment variable,
 #   2. a one-word file, packages/libbird/native_mode.local (ignored by git),
-#   3. "local".
+#   3. "auto".
 # and is one of:
+#   auto      prebuilt when there is a copy for this exact source, else warn and
+#             compile. Also compiles, with a warning, when the Ladybird checkout
+#             has changes of its own, which no copy holds.
+#   prebuilt  use the copy built by CI for this exact source (see "fingerprint").
+#             Fails when there is none, rather than compiling.
 #   local     compile Ladybird and the engine here. Needs the toolchains, takes
 #             hours the first time.
-#   prebuilt  use the copy built by CI for this exact source (see "fingerprint").
-#             Fails when there is none, rather than quietly compiling.
-#   auto      prebuilt when there is a copy for this exact source, else local.
 #
 # Other settings:
 #   LIBBIRD_NATIVE_REPO      GitHub repository whose releases hold the copies
@@ -78,6 +80,8 @@ cleanup() {
 trap cleanup EXIT
 
 log() { echo "libbird-native: $*" >&2; }
+# Xcode and Flutter show a line that starts this way as a warning.
+warn() { echo "warning: libbird-native: $*" >&2; }
 die() {
   log "error: $*"
   exit 1
@@ -161,7 +165,7 @@ requested_mode() {
   if [[ -z "${value}" && -f "${PACKAGE_ROOT}/native_mode.local" ]]; then
     value="$(tr -d '[:space:]' <"${PACKAGE_ROOT}/native_mode.local")"
   fi
-  value="${value:-local}"
+  value="${value:-auto}"
   case "${value}" in
     local | prebuilt | auto) echo "${value}" ;;
     *) die "unknown native mode '${value}' (expected local, prebuilt or auto)" ;;
@@ -174,6 +178,10 @@ asset_exists() {
   fingerprint="$(native_fingerprint)"
   asset="$(asset_name "${platform}" "${fingerprint}")"
   tag="$(release_tag "${fingerprint}")"
+  # A copy downloaded before needs no network to be found again.
+  if verify_checksum "${CACHE_DIR}/${asset}" "${CACHE_DIR}/${asset}.sha256"; then
+    return 0
+  fi
   # A one-byte ranged GET rather than a HEAD: release downloads redirect to
   # storage links that are signed for GET only.
   if curl -fsSL --max-time 15 -r 0-0 -o /dev/null "${BASE_URL}/${tag}/${asset}" 2>/dev/null; then
@@ -187,6 +195,20 @@ asset_exists() {
     return 0
   fi
   return 1
+}
+
+# Whether the Ladybird checkout holds work that a prebuilt copy cannot: the
+# fingerprint knows it only by the pinned revision. Changes not committed count,
+# and commits on top of the pin.
+ladybird_has_local_work() {
+  local dir="${PACKAGE_ROOT}/third_party/ladybird" revision head
+  [[ -e "${dir}/.git" ]] || return 1
+  [[ -z "$(git -C "${dir}" status --porcelain --untracked-files=no 2>/dev/null)" ]] || return 0
+  revision="$(ladybird_revision)"
+  head="$(git -C "${dir}" rev-parse HEAD 2>/dev/null)" || return 1
+  # A checkout still on an older pin is only waiting to be moved.
+  [[ "${head}" != "${revision}" ]] &&
+    git -C "${dir}" merge-base --is-ancestor "${revision}" "${head}" 2>/dev/null
 }
 
 resolved_mode() {
@@ -203,10 +225,13 @@ resolved_mode() {
     return
   fi
   validate_platform "${platform}"
-  if asset_exists "${platform}"; then
+  if ladybird_has_local_work; then
+    warn "the Ladybird checkout has changes of its own; compiling locally (this takes hours the first time)"
+    echo local
+  elif asset_exists "${platform}"; then
     echo prebuilt
   else
-    log "no prebuilt copy of $(native_fingerprint) for ${platform}; compiling locally"
+    warn "no prebuilt copy of $(native_fingerprint) for ${platform}; compiling locally (this takes hours the first time)"
     echo local
   fi
 }
@@ -454,6 +479,9 @@ package_linux_stage() {
       case "$(basename "${library}")" in
         # GTK uses the system's, which these would take the place of.
         libz.so* | libharfbuzz.so*) continue ;;
+        # Only Ladybird's command-line `js` uses it. Mesa may too, of the
+        # system's, and ours needs a libncurses that not every system has.
+        libedit.so*) continue ;;
       esac
       cp -P "${library}" "${stage}/lib/"
     done

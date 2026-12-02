@@ -5,6 +5,9 @@
 #ifdef GDK_WINDOWING_X11
 #include <gdk/gdkx.h>
 #endif
+#ifdef GDK_WINDOWING_WAYLAND
+#include <gdk/gdkwayland.h>
+#endif
 
 #include "flutter/generated_plugin_registrant.h"
 
@@ -62,6 +65,24 @@ rubisco_take_pending_urls() {
   }
   g_ptr_array_set_size(g_pending_urls, 0);
   return strdup(lines->str);
+}
+
+// Tells a Wayland compositor that the app draws this window's title bar itself.
+//
+// KDE's compositor draws one of its own unless told otherwise, and GTK tells it
+// by whether the window has GTK's header bar, not by whether it is decorated. A
+// window of ours has neither, so Dart calls this for it, with its GtkWindow*,
+// after realizing and before it is first shown. X11 needs only the window to be
+// undecorated.
+extern "C" __attribute__((visibility("default"))) __attribute__((used)) void
+rubisco_draw_own_title_bar(GtkWindow *window) {
+#ifdef GDK_WINDOWING_WAYLAND
+  GdkWindow *gdk_window = gtk_widget_get_window(GTK_WIDGET(window));
+  if (gdk_window != nullptr && GDK_IS_WAYLAND_WINDOW(gdk_window))
+    gdk_wayland_window_announce_csd(gdk_window);
+#else
+  (void)window;
+#endif
 }
 
 // What an argument of the command line points at: itself where it is an
