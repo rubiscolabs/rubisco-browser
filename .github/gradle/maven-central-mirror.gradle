@@ -1,0 +1,25 @@
+// Maven Central answers CI runners, whose addresses many projects share, with
+// "429 Too Many Requests". This points every use of it at Google's mirror, for
+// the whole build: the app, the plugins and the builds they include. Workflows
+// copy it into ~/.gradle/init.d; it has no part in builds on your own machine.
+
+def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+
+def useMirror = { repositories ->
+    repositories.configureEach { repository ->
+        if (repository instanceof MavenArtifactRepository &&
+            repository.url.toString().startsWith('https://repo.maven.apache.org/maven2')) {
+            repository.url = uri(mirror)
+        }
+    }
+}
+
+beforeSettings { settings ->
+    useMirror(settings.pluginManagement.repositories)
+    useMirror(settings.dependencyResolutionManagement.repositories)
+}
+
+allprojects {
+    useMirror(buildscript.repositories)
+    useMirror(repositories)
+}

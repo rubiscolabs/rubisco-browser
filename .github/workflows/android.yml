@@ -71,6 +71,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v6
 
+      - name: Fetch from a mirror of Maven Central
+        run: |
+          mkdir -p "$HOME/.gradle/init.d"
+          cp .github/gradle/maven-central-mirror.gradle "$HOME/.gradle/init.d/"
+
       - uses: subosito/flutter-action@v2
         with:
           # 3.50 is the first release whose Gradle plugin supports AGP 9's new DSL.
