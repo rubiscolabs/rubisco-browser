@@ -1,5 +1,8 @@
+import 'dart:io';
+
 import 'package:ladybird/ladybird.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:permission_handler/permission_handler.dart';
 import 'package:rubisco_browser/features/mobile/theme/mobile_theme.dart';
 
 /// How a permission of the engine is shown on a phone.
@@ -10,6 +13,11 @@ import 'package:rubisco_browser/features/mobile/theme/mobile_theme.dart';
     label: 'Location',
     action: 'know your location',
     icon: Icons.location_on_outlined,
+  ),
+  'camera' => (
+    label: 'Camera',
+    action: 'use your camera',
+    icon: Icons.videocam_outlined,
   ),
   _ => (label: name, action: 'use "$name"', icon: Icons.shield_outlined),
 };
@@ -57,8 +65,18 @@ class _PromptCardState extends State<_PromptCard> {
     });
   }
 
-  void _answer(PermissionOutcome outcome) {
-    LadybirdSiteBridge.instance.respond(widget.prompt.id, outcome);
+  Future<void> _answer(PermissionOutcome outcome) async {
+    final id = widget.prompt.id;
+    // The site is only let use the camera once Android lets the app.
+    final allows =
+        outcome == PermissionOutcome.allowAlways ||
+        outcome == PermissionOutcome.allowOnce;
+    if (allows && widget.prompt.name == 'camera' && Platform.isAndroid) {
+      if (!await Permission.camera.request().isGranted) {
+        outcome = PermissionOutcome.dismissed;
+      }
+    }
+    LadybirdSiteBridge.instance.respond(id, outcome);
   }
 
   VoidCallback? _decide(PermissionOutcome outcome) =>

@@ -259,6 +259,9 @@ LADYBIRD_API void set_unhandled_key_callback(int view_id,
 //   date          {inputType, value, min, max}      {"value": text or null}
 //   validation    {x, y, message}, no answer: what a form says is wrong with
 //                 a field, where it is. An empty message takes it back.
+//   paste         {}: a page asks to see what the system clipboard holds.
+//                 Answered with {"accepted": bool}.
+//   withdraw      {prompt}, no answer: the question with that id is taken back.
 //   dismiss       {}, no answer: the questions of the view are taken back.
 typedef void (*PagePromptCallback)(uint64_t id, int view_id, char *prompt_json);
 LADYBIRD_API void set_page_prompt_callback(PagePromptCallback callback);
@@ -709,6 +712,14 @@ LADYBIRD_API void
 set_get_clipboard_text_callback(GetClipboardTextCallback callback);
 LADYBIRD_API void
 set_set_clipboard_text_callback(SetClipboardTextCallback callback);
+
+// A paste, or a page the user lets paste, wants what the system clipboard holds,
+// which the app may take a moment to read. Answer with finish_clipboard_read()
+// and the id: the text, or null for none. Without this the engine reads what
+// GetClipboardTextCallback gives it.
+typedef void (*ReadClipboardCallback)(uint64_t id);
+LADYBIRD_API void set_read_clipboard_callback(ReadClipboardCallback callback);
+LADYBIRD_API void finish_clipboard_read(uint64_t id, const char *text);
 
 // ---------------------------------------------------------------------------
 // Location

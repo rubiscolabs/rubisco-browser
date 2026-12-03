@@ -64,6 +64,8 @@
 	<string>Websites you allow can see your location.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Websites you allow can see your location.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Websites you allow can use your camera.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Websites you allow can use your microphone.</string>
 </dict>

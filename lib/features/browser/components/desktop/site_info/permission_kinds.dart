@@ -21,6 +21,11 @@ class PermissionKind {
       'use your microphone',
       BirdGlyph.microphone,
     ),
+    'camera' => const PermissionKind(
+      'Camera',
+      'use your camera',
+      BirdGlyph.camera,
+    ),
     'notifications' => const PermissionKind(
       'Notifications',
       'send you notifications',

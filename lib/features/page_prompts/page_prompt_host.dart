@@ -69,6 +69,13 @@ mixin PagePromptHost<T extends ConsumerStatefulWidget> on ConsumerState<T> {
     _hideValidation();
   }
 
+  void _takeDownPagePrompt(int id) {
+    final route = _promptRoutes.remove(id);
+    if (route == null) return;
+    _promptsTakenDown.add(id);
+    if (route.isActive) route.navigator?.removeRoute(route);
+  }
+
   void _takeDownPagePrompts() {
     for (final entry in _promptRoutes.entries.toList()) {
       _promptsTakenDown.add(entry.key);
@@ -86,6 +93,8 @@ mixin PagePromptHost<T extends ConsumerStatefulWidget> on ConsumerState<T> {
         _hideValidation();
       case 'validation':
         _showValidation(prompt);
+      case 'withdraw':
+        _takeDownPagePrompt((prompt.data['prompt'] as num).toInt());
       default:
         unawaited(_answer(prompt));
     }
@@ -111,7 +120,7 @@ mixin PagePromptHost<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   // What a user who walked away from the question has said.
   Map<String, Object?> _walkedAway(String kind) => switch (kind) {
-    'confirm' => {'accepted': false},
+    'confirm' || 'paste' => {'accepted': false},
     'beforeunload' => {'accepted': true},
     'prompt' => {'value': null},
     'file' => {'paths': <String>[]},
@@ -171,6 +180,22 @@ mixin PagePromptHost<T extends ConsumerStatefulWidget> on ConsumerState<T> {
           ],
         );
         return accepted == null ? null : {'accepted': accepted};
+
+      case 'paste':
+        final host =
+            Uri.tryParse(promptController?.urlNotifier.value ?? '')?.host ?? '';
+        final allowed = await _dialog<bool>(
+          id,
+          title: 'Allow paste?',
+          message:
+              '${host.isEmpty ? 'This page' : host} wants to see what you '
+              'copied.',
+          actions: [
+            PromptAction('Cancel', () => false),
+            PromptAction('Paste', () => true, primary: true),
+          ],
+        );
+        return allowed == null ? null : {'accepted': allowed};
 
       case 'beforeunload':
         final leave = await _dialog<bool>(

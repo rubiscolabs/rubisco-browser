@@ -91,7 +91,7 @@ add_subdirectory("${LADYBIRD_DIR}" "${LADYBIRD_BINARY_DIR}")
 # launched", GPU painting is switched off, and the Compositor paints into CPU
 # bitmaps that can never be shared as hardware buffers.
 if (ANDROID AND LADYBIRD_HELPER_JNI_DIR)
-    foreach(helper_process IN ITEMS AudioServer Compositor ImageDecoder MediaServer RequestServer SystemProbe VideoDecoderServer WebContent)
+    foreach(helper_process IN ITEMS AudioServer CameraServer Compositor ImageDecoder MediaServer RequestServer SystemProbe VideoDecoderServer WebContent)
         if (TARGET ${helper_process})
             get_target_property(executable_name ${helper_process} OUTPUT_NAME)
             if (NOT executable_name)
@@ -110,7 +110,7 @@ endif()
 # TODO: This is a workaround for a bug in ladybird. This is actually handled,
 # but android is not included in that check
 if (ANDROID AND NOT BUILD_SHARED_LIBS)
-    foreach(helper_process IN ITEMS AudioServer Compositor ImageDecoder MediaServer RequestServer SystemProbe VideoDecoderServer WebContent)
+    foreach(helper_process IN ITEMS AudioServer CameraServer Compositor ImageDecoder MediaServer RequestServer SystemProbe VideoDecoderServer WebContent)
         if (TARGET ${helper_process})
             target_link_options(${helper_process} PRIVATE LINKER:--allow-multiple-definition)
         endif()

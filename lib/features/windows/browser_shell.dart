@@ -80,8 +80,8 @@ class BrowserShell {
   void start() {
     if (Platform.isAndroid) {
       // Android's engine has no way yet to record audio or show notifications,
-      // so only the location is asked about.
-      LadybirdSiteBridge.instance.start(only: const {'geolocation'});
+      // so only the location and the camera are asked about.
+      LadybirdSiteBridge.instance.start(only: const {'geolocation', 'camera'});
       LadybirdLocationBridge.instance.start();
     } else if (!Platform.isIOS) {
       LadybirdSiteBridge.instance.start();

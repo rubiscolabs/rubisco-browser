@@ -36,7 +36,7 @@ class PermissionPrompt {
   final int id;
   final int viewId;
 
-  /// `geolocation`, `microphone` or `notifications`.
+  /// `geolocation`, `microphone`, `camera` or `notifications`.
   final String name;
 
   /// The site the decision is kept for: that of the top-level page.

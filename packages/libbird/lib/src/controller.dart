@@ -201,6 +201,52 @@ class LadybirdController {
   // action, whose "Paste" entry is the engine's own.
   static String? _pendingPasteText;
 
+  static ffi.NativeCallable<ffi.Void Function(ffi.Uint64)>?
+  _readClipboardCallback;
+
+  // Lets the engine ask for the system clipboard when it needs it, and wait.
+  static void _installClipboardReader() {
+    final library = _openLadybirdLibrary();
+    try {
+      final install = library
+          .lookupFunction<
+            ffi.Void Function(
+              ffi.Pointer<ffi.NativeFunction<ffi.Void Function(ffi.Uint64)>>,
+            ),
+            void Function(
+              ffi.Pointer<ffi.NativeFunction<ffi.Void Function(ffi.Uint64)>>,
+            )
+          >('set_read_clipboard_callback');
+      final finish = library
+          .lookupFunction<
+            ffi.Void Function(ffi.Uint64, ffi.Pointer<ffi.Char>),
+            void Function(int, ffi.Pointer<ffi.Char>)
+          >('finish_clipboard_read');
+      final callback =
+          ffi.NativeCallable<ffi.Void Function(ffi.Uint64)>.listener((
+            int id,
+          ) async {
+            String? text;
+            try {
+              text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
+            } catch (error) {
+              debugPrint('Could not read the system clipboard: $error');
+            }
+            if (text == null) {
+              finish(id, ffi.nullptr);
+              return;
+            }
+            final native = text.toNativeUtf8();
+            finish(id, native.cast());
+            malloc.free(native);
+          });
+      _readClipboardCallback = callback;
+      install(_readClipboardCallback!.nativeFunction);
+    } on ArgumentError catch (error) {
+      debugPrint('This engine cannot wait for the clipboard: $error');
+    }
+  }
+
   void Function()? onResize;
   final Set<VoidCallback> _resizeListeners = <VoidCallback>{};
   void Function()? onCrossSiteNavigation;
@@ -325,6 +371,8 @@ class LadybirdController {
       _bindings.set_set_clipboard_text_callback(
         _setClipboardTextCallback!.nativeFunction,
       );
+
+      _installClipboardReader();
 
       _downloadUpdateCallback =
           ffi.NativeCallable<DownloadUpdateCallbackFunction>.listener(

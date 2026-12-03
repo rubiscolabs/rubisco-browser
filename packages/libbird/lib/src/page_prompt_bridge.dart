@@ -21,7 +21,8 @@ class LadybirdPagePrompt {
   String get kind => data['kind'] as String? ?? '';
 
   /// Whether the page waits for an answer to it.
-  bool get asksQuestion => !const {'validation', 'dismiss'}.contains(kind);
+  bool get asksQuestion =>
+      !const {'validation', 'dismiss', 'withdraw'}.contains(kind);
 }
 
 /// How what pages ask of the user reaches the app: the dialogs of `alert()`,
@@ -111,7 +112,11 @@ class LadybirdPagePrompts {
       viewId,
       jsonDecode(text) as Map<String, Object?>,
     );
-    if (prompt.kind == 'dismiss') {
+    if (prompt.kind == 'withdraw') {
+      _unanswered[viewId]?.removeWhere(
+        (asked) => asked.id == prompt.data['prompt'],
+      );
+    } else if (prompt.kind == 'dismiss') {
       // The view is gone, and its questions with it.
       _unanswered.remove(viewId);
     } else if (prompt.asksQuestion) {

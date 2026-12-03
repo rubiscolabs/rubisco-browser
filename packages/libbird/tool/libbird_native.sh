@@ -59,6 +59,7 @@ ANDROID_NATIVE_LIBS=(
   libladybird_plugin.so
   libc++_shared.so
   libladybird-audio.so
+  libladybird-camera.so
   libladybird-gpu.so
   libladybird-image.so
   libladybird-media.so

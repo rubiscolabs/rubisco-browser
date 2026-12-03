@@ -332,6 +332,20 @@ DisplayDownloadConfirmationDialogCallback
 DisplayErrorDialogCallback g_display_error_dialog_callback = nullptr;
 GetClipboardTextCallback g_get_clipboard_text_callback = nullptr;
 SetClipboardTextCallback g_set_clipboard_text_callback = nullptr;
+ReadClipboardCallback g_read_clipboard_callback = nullptr;
+// Reads of the system clipboard that the app has not answered yet.
+static std::map<uint64_t, Function<void(Web::Clipboard::SystemClipboardItem)>>
+    g_clipboard_reads;
+static uint64_t g_next_clipboard_read_id = 1;
+
+static Web::Clipboard::SystemClipboardItem plain_text_item(ByteString text) {
+  return Web::Clipboard::SystemClipboardItem{{
+      {
+          .name = MUST(String::from_utf8("text/plain"sv)),
+          .data = move(text),
+      },
+  }};
+}
 DownloadUpdateCallback g_download_update_callback = nullptr;
 DownloadRemovedCallback g_download_removed_callback = nullptr;
 
@@ -1103,15 +1117,26 @@ struct OpenPagePrompt {
 };
 std::map<uint64_t, OpenPagePrompt> g_page_prompts;
 
-void show_page_prompt(int view_id, JsonObject prompt,
+uint64_t show_page_prompt(int view_id, JsonObject prompt,
                       Function<bool(JsonObject const &)> answer = {}) {
   if (!g_page_prompt_callback)
-    return;
+    return 0;
   auto id = g_next_page_prompt_id++;
   if (answer)
     g_page_prompts[id] = {view_id, move(answer)};
   g_page_prompt_callback(
       id, view_id, strdup(prompt.serialized().to_byte_string().characters()));
+  return id;
+}
+
+// Takes back one question, as when what asked it goes away.
+void withdraw_page_prompt(int view_id, uint64_t id) {
+  if (!id || !g_page_prompts.erase(id) || !g_page_prompt_callback)
+    return;
+  JsonObject prompt;
+  prompt.set("kind"sv, "withdraw"sv);
+  prompt.set("prompt"sv, id);
+  show_page_prompt(view_id, move(prompt));
 }
 
 // Takes back what a view asked of the user, as the view goes.
@@ -3067,6 +3092,9 @@ public:
   }
 
   // What a page asks of the user is the app's to ask: see "Page prompts".
+  // The question about pasting that is up, or 0.
+  uint64_t m_paste_prompt{0};
+
   void set_up_page_prompts() {
     on_request_alert = [this](Utf16String const &message) {
       if (!g_page_prompt_callback) {
@@ -3080,6 +3108,28 @@ public:
         alert_closed();
         return true;
       });
+    };
+
+    // A page that asks to read the clipboard. Refused unless the user says.
+    on_request_paste_confirmation = [this](Function<void(bool)> on_answer) {
+      if (!g_page_prompt_callback) {
+        on_answer(false);
+        return;
+      }
+      JsonObject prompt;
+      prompt.set("kind"sv, "paste"sv);
+      m_paste_prompt = show_page_prompt(
+          m_view_id, move(prompt),
+          [this, on_answer = move(on_answer)](JsonObject const &answer) mutable {
+            m_paste_prompt = 0;
+            on_answer(answer.get_bool("accepted"sv).value_or(false));
+            return true;
+          });
+    };
+
+    on_cancel_paste_confirmation = [this] {
+      withdraw_page_prompt(m_view_id, m_paste_prompt);
+      m_paste_prompt = 0;
     };
 
     on_request_confirm = [this](Utf16String const &message) {
@@ -3770,6 +3820,33 @@ public:
     return WebView::Application::clipboard_item();
   }
 
+  // Asked of the app each time, which reads the system clipboard in its own
+  // time. What GetClipboardTextCallback holds is only as new as the last paste
+  // the app saw coming, and a page's read comes unannounced.
+  virtual void read_clipboard_item(
+      Function<void(Web::Clipboard::SystemClipboardItem)> on_read)
+      const override {
+    if (!g_read_clipboard_callback) {
+      WebView::Application::read_clipboard_item(move(on_read));
+      return;
+    }
+    auto id = g_next_clipboard_read_id++;
+    g_clipboard_reads.emplace(id, move(on_read));
+    g_read_clipboard_callback(id);
+  }
+
+  void finish_system_clipboard_read(uint64_t id, char const *text) {
+    auto read = g_clipboard_reads.find(id);
+    if (read == g_clipboard_reads.end())
+      return;
+    auto on_read = move(read->second);
+    g_clipboard_reads.erase(read);
+    if (text && *text)
+      on_read(plain_text_item(ByteString(text)));
+    else
+      on_read(WebView::Application::clipboard_item());
+  }
+
   virtual void
   insert_clipboard_item(Web::Clipboard::SystemClipboardItem item) override {
     for (auto const &representation :
@@ -3798,6 +3875,7 @@ static void forget_embedder_callbacks() {
   g_display_error_dialog_callback = nullptr;
   g_get_clipboard_text_callback = nullptr;
   g_set_clipboard_text_callback = nullptr;
+  g_read_clipboard_callback = nullptr;
   g_download_update_callback = nullptr;
   g_download_removed_callback = nullptr;
   g_permission_request_callback = nullptr;
@@ -5517,6 +5595,15 @@ void set_get_clipboard_text_callback(GetClipboardTextCallback callback) {
 
 void set_set_clipboard_text_callback(SetClipboardTextCallback callback) {
   g_set_clipboard_text_callback = callback;
+}
+
+void set_read_clipboard_callback(ReadClipboardCallback callback) {
+  g_read_clipboard_callback = callback;
+}
+
+void finish_clipboard_read(uint64_t id, const char *text) {
+  if (s_app)
+    s_app->finish_system_clipboard_read(id, text);
 }
 
 void set_download_update_callback(DownloadUpdateCallback callback) {

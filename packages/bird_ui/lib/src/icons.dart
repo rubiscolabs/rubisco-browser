@@ -97,6 +97,7 @@ enum BirdGlyph {
   pinFilled,
   location,
   microphone,
+  camera,
   bell,
   shield,
   pictureInPicture,
@@ -682,6 +683,17 @@ class _GlyphPainter extends CustomPainter {
           stroke,
         );
         line(8, 12, 8, 14.5);
+      case BirdGlyph.camera:
+        // A video camera: its body, and the hood of its lens to the right.
+        rect(1.8, 4, 10, 12, 1.8);
+        canvas.drawPath(
+          Path()
+            ..moveTo(10, 7)
+            ..lineTo(14.2, 4.5)
+            ..lineTo(14.2, 11.5)
+            ..lineTo(10, 9),
+          stroke,
+        );
       case BirdGlyph.bell:
         canvas.drawPath(
           Path()
