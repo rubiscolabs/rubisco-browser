@@ -83,7 +83,7 @@ jobs:
       # experimental and changes, so the revision is pinned.
       - uses: subosito/flutter-action@v2
         with:
-          flutter-version: 2bad48cd01897ad3cec62ba19dcb72944e3aa50e
+          flutter-version: 30cbabb0a6b2f5e0971dece604ab1deda5a6e4ff
           channel: master
           cache: true
 
