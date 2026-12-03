@@ -713,12 +713,16 @@ jobs:
         run: |
           choco install pkgconfiglite ninja -y --no-progress
           # The runner's Visual Studio 2026 STL refuses clang older than 22
-          # (STL1000), and the image ships clang 20. Upgrade in place; it stays
-          # in C:\Program Files\LLVM\bin, which is already on PATH.
-          choco upgrade llvm -y --no-progress
+          # (STL1000), and the image ships clang 20. Install 22 in place; it
+          # stays in C:\Program Files\LLVM\bin, which is already on PATH.
+          # Pinned, as the other platforms' builds are: Ladybird builds with
+          # -Werror and is not yet held to the warnings of newer releases. Raise
+          # it when Ladybird does.
+          choco upgrade llvm --version=22.1.8 --allow-downgrade -y --no-progress
           clang-cl --version
-          clang-cl --version | grep -Eq 'clang version (2[2-9]|[3-9][0-9])\.' \
-            || { echo "::error::clang-cl is older than 22"; exit 1; }
+          # choco can fail to find a package and still succeed.
+          clang-cl --version | grep -Eq 'clang version 22\.' \
+            || { echo "::error::clang-cl is not 22"; exit 1; }
 
       # Git Bash puts its own tools ahead of Visual Studio's, and one of them is
       # a `link` that is not a linker. rustc runs `link.exe` by name for the
