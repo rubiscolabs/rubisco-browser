@@ -47,6 +47,19 @@ jobs:
           New-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force
           git config --system core.longpaths true
 
+      # Ladybird and its dependencies need more than the runner has spare. None
+      # of these is used here.
+      - name: Free up disk space
+        shell: pwsh
+        run: |
+          Get-PSDrive C
+          $unused = 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\ghcup', 'C:\Miniforge',
+            'C:\hostedtoolcache\windows\CodeQL', 'C:\hostedtoolcache\windows\go'
+          foreach ($path in $unused) {
+            if (Test-Path $path) { cmd /c rmdir /s /q "$path" }
+          }
+          Get-PSDrive C
+
       - uses: actions/checkout@v7.0.1
 
       # Ladybird, and the engine with it, are compiled by clang-cl, in the
@@ -86,6 +99,11 @@ jobs:
           flutter-version: 2bad48cd01897ad3cec62ba19dcb72944e3aa50e
           channel: master
           cache: true
+
+      # What building the app would otherwise download after Ladybird has been
+      # built, when the disk is at its fullest.
+      - name: Download Flutter's Windows engine
+        run: flutter precache --windows
 
       # Ladybird's Qt build has files whose full path is over the 260 characters
       # that Microsoft's linker can open, which the checkout's own folder names
@@ -131,6 +149,17 @@ jobs:
         if: env.LIBBIRD_NATIVE_MODE != 'prebuilt'
         working-directory: ${{ env.LADYBIRD_DIR }}
         run: py Meta/ladybird.py build
+
+      # What vcpkg built its ports in, which is large and not read again: the
+      # app is built against what they installed. Kept after a failure, for the
+      # logs.
+      - name: Remove dependency build trees
+        if: env.LIBBIRD_NATIVE_MODE != 'prebuilt'
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: |
+          df -h /c
+          rm -rf Build/release/vcpkg-deps Build/vcpkg-release/buildtrees Build/vcpkg-release/packages
+          df -h /c
 
       - name: Build Windows app
         run: flutter build windows --${{ env.BUILD_MODE }} --verbose

@@ -132,7 +132,9 @@ native_fingerprint() {
     echo "ladybird_revision=${revision}"
     fingerprint_files | LC_ALL=C sort -u | while IFS= read -r file; do
       [[ -f "${file}" ]] || continue
-      printf '%s  %s\n' "$(sha256_of_file "${file}")" "${file}"
+      # Without carriage returns, which Git adds on Windows: a checkout there
+      # has to come to the fingerprint the others do.
+      printf '%s  %s\n' "$(tr -d '\r' <"${file}" | sha256_of_stdin)" "${file}"
     done
   ) | sha256_of_stdin | cut -c1-16
 }

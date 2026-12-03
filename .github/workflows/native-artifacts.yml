@@ -706,6 +706,19 @@ jobs:
           New-ItemProperty -Path HKLM:\SYSTEM\CurrentControlSet\Control\FileSystem -Name LongPathsEnabled -Value 1 -PropertyType DWORD -Force
           git config --system core.longpaths true
 
+      # Ladybird and its dependencies need more than the runner has spare. None
+      # of these is used here.
+      - name: Free up disk space
+        shell: pwsh
+        run: |
+          Get-PSDrive C
+          $unused = 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\ghcup', 'C:\Miniforge',
+            'C:\hostedtoolcache\windows\CodeQL', 'C:\hostedtoolcache\windows\go'
+          foreach ($path in $unused) {
+            if (Test-Path $path) { cmd /c rmdir /s /q "$path" }
+          }
+          Get-PSDrive C
+
       - uses: actions/checkout@v7.0.1
 
       # Ladybird's Windows build is compiled by clang-cl, in the environment of
