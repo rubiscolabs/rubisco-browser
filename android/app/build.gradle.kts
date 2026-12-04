@@ -8,7 +8,8 @@ plugins {
 
 configure<ApplicationExtension> {
     namespace = "dev.rubiscolabs.browser"
-    compileSdk = flutter.compileSdkVersion
+    // permission_handler_android needs 37, past Flutter's default of 36.
+    compileSdk = 37
     ndkVersion = "29.0.13599879"
 
     compileOptions {

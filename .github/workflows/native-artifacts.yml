@@ -460,7 +460,7 @@ jobs:
         run: |
           yes | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" \
-            "platforms;android-35" "platforms;android-36" "build-tools;35.0.0" \
+            "platforms;android-35" "platforms;android-36" "platforms;android-37.0" "build-tools;35.0.0" \
             "ndk;${NDK_VERSION}" "cmake;3.31.6"
           # vcpkg's Android toolchain locates the NDK through these variables,
           # while Gradle uses ndkVersion. The runner image presets them to its
