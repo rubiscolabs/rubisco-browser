@@ -355,6 +355,7 @@ struct AndroidRuntimeConfig {
   ByteString user_dir;
   ByteString native_library_dir;
   ByteString certificates_path;
+  ByteString downloads_dir;
 
   bool is_valid() const {
     return !resource_root.is_empty() && !user_dir.is_empty();
@@ -419,7 +420,8 @@ static AndroidRuntimeConfig snapshot_android_runtime_config() {
 extern "C" void configure_android_runtime(const char *resource_root,
                                           const char *user_dir,
                                           const char *native_library_dir,
-                                          const char *certificates_path) {
+                                          const char *certificates_path,
+                                          const char *downloads_dir) {
   forward_stdio_to_logcat();
   std::lock_guard lock(g_android_runtime_mutex);
   g_android_runtime_config.resource_root =
@@ -430,6 +432,8 @@ extern "C" void configure_android_runtime(const char *resource_root,
       native_library_dir ? ByteString(native_library_dir) : ByteString{};
   g_android_runtime_config.certificates_path =
       certificates_path ? ByteString(certificates_path) : ByteString{};
+  g_android_runtime_config.downloads_dir =
+      downloads_dir ? ByteString(downloads_dir) : ByteString{};
 }
 
 static void apply_android_runtime_config(AndroidRuntimeConfig const &config) {
@@ -450,6 +454,11 @@ static void apply_android_runtime_config(AndroidRuntimeConfig const &config) {
                               Core::Environment::Overwrite::Yes));
   MUST(Core::Environment::set("TMPDIR"sv, cache_dir,
                               Core::Environment::Overwrite::Yes));
+
+  if (!config.downloads_dir.is_empty()) {
+    MUST(Core::Environment::set("XDG_DOWNLOAD_DIR"sv, config.downloads_dir,
+                                Core::Environment::Overwrite::Yes));
+  }
 
   if (!config.certificates_path.is_empty()) {
     MUST(Core::Environment::set("SSL_CERT_FILE"sv, config.certificates_path,
@@ -478,7 +487,8 @@ static void apply_android_runtime_config(AndroidRuntimeConfig const &config) {
 }
 #else
 extern "C" void configure_android_runtime(const char *, const char *,
-                                          const char *, const char *) {}
+                                          const char *, const char *,
+                                          const char *) {}
 #endif
 
 // ---------------------------------------------------------------------------
@@ -3784,6 +3794,13 @@ public:
   // so settle the promise before returning it.
   virtual NonnullRefPtr<Core::Promise<ByteString>>
   ask_user_for_download_path(ByteString const &file) const override {
+#ifdef __ANDROID__
+    // There is nothing to ask with: "Save As" goes where other downloads go.
+    auto destination = default_path_for_downloaded_file(file);
+    if (destination.is_error())
+      return Core::Promise<ByteString>::rejected(destination.release_error());
+    return Core::Promise<ByteString>::resolved(destination.value().string());
+#else
     if (!g_ask_user_for_download_path_callback)
       return Core::Promise<ByteString>::rejected(Error::from_errno(ECANCELED));
 
@@ -3794,6 +3811,7 @@ public:
     ByteString path(result);
     free(result);
     return Core::Promise<ByteString>::resolved(move(path));
+#endif
   }
 
   virtual void display_download_confirmation_dialog(

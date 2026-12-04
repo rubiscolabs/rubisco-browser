@@ -20,14 +20,17 @@ static const char *get_utf_chars(JNIEnv *env, jstring value) {
 extern "C" JNIEXPORT void JNICALL
 Java_dev_flutterbird_ladybird_LadybirdPlugin_nativeConfigureAndroid(
     JNIEnv *env, jclass, jstring resource_root, jstring user_dir,
-    jstring native_library_dir, jstring certificates_path) {
+    jstring native_library_dir, jstring certificates_path,
+    jstring downloads_dir) {
   auto const *resource_root_chars = get_utf_chars(env, resource_root);
   auto const *user_dir_chars = get_utf_chars(env, user_dir);
   auto const *native_library_dir_chars = get_utf_chars(env, native_library_dir);
   auto const *certificates_path_chars = get_utf_chars(env, certificates_path);
+  auto const *downloads_dir_chars = get_utf_chars(env, downloads_dir);
 
   configure_android_runtime(resource_root_chars, user_dir_chars,
-                            native_library_dir_chars, certificates_path_chars);
+                            native_library_dir_chars, certificates_path_chars,
+                            downloads_dir_chars);
 
   if (resource_root_chars)
     env->ReleaseStringUTFChars(resource_root, resource_root_chars);
@@ -37,6 +40,8 @@ Java_dev_flutterbird_ladybird_LadybirdPlugin_nativeConfigureAndroid(
     env->ReleaseStringUTFChars(native_library_dir, native_library_dir_chars);
   if (certificates_path_chars)
     env->ReleaseStringUTFChars(certificates_path, certificates_path_chars);
+  if (downloads_dir_chars)
+    env->ReleaseStringUTFChars(downloads_dir, downloads_dir_chars);
 }
 
 extern "C" JNIEXPORT void JNICALL

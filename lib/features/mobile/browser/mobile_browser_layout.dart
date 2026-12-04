@@ -81,6 +81,7 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
 
   StreamSubscription<String>? _popupRequests;
   StreamSubscription<void>? _locationRefusals;
+  final Map<int, LadybirdDownloadStatus> _downloadStatuses = {};
 
   BrowserShell get _shell => ref.read(browserShellProvider);
 
@@ -99,6 +100,42 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
     unawaited(_listenForPopups());
     _locationRefusals = LadybirdLocationBridge.instance.refusals.listen(
       (_) => _explainLocationRefusal(),
+    );
+    for (final download in LadybirdController.downloadsNotifier.value) {
+      _downloadStatuses[download.id] = download.status;
+    }
+    LadybirdController.downloadsNotifier.addListener(_onDownloadsChanged);
+  }
+
+  void _onDownloadsChanged() {
+    for (final download in LadybirdController.downloadsNotifier.value) {
+      final before = _downloadStatuses[download.id];
+      _downloadStatuses[download.id] = download.status;
+      if (before == download.status) continue;
+      if (before == null && download.isInProgress) {
+        _showDownloadSnack('Downloading ${download.fileName}');
+      } else if (before != null && download.isCompleted) {
+        _showDownloadSnack(
+          'Downloaded ${download.fileName}',
+          open: LadybirdController.canOpenDownloads ? download.id : null,
+        );
+      } else if (before != null && download.isFailed) {
+        _showDownloadSnack('Couldn\'t download ${download.fileName}');
+      }
+    }
+  }
+
+  void _showDownloadSnack(String message, {int? open}) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.hideCurrentSnackBar();
+    showMobileSnack(
+      messenger,
+      message,
+      action: open == null ? null : 'Open',
+      onAction: open == null
+          ? null
+          : () => LadybirdController.openDownload(open),
     );
   }
 
@@ -179,6 +216,7 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
   void dispose() {
     unawaited(_popupRequests?.cancel());
     unawaited(_locationRefusals?.cancel());
+    LadybirdController.downloadsNotifier.removeListener(_onDownloadsChanged);
     _coverTimer?.cancel();
     AddressFocusRequests.instance.removeListener(_onAddressFocusRequested);
     _editor.dispose();

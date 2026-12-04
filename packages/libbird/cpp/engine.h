@@ -46,7 +46,8 @@ typedef struct {
 LADYBIRD_API void configure_android_runtime(const char *resource_root,
                                             const char *user_dir,
                                             const char *native_library_dir,
-                                            const char *certificates_path);
+                                            const char *certificates_path,
+                                            const char *downloads_dir);
 
 LADYBIRD_API void init_ladybird();
 

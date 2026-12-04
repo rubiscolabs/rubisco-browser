@@ -2,6 +2,7 @@ package dev.flutterbird.ladybird;
 
 import android.content.Context;
 import android.content.res.AssetManager;
+import android.os.Environment;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -17,17 +18,20 @@ final class LadybirdRuntimeFiles {
         final String userDir;
         final String nativeLibraryDir;
         final String certificatesPath;
+        final String downloadsDir;
 
         RuntimeConfiguration(
                 String resourceRoot,
                 String userDir,
                 String nativeLibraryDir,
-                String certificatesPath
+                String certificatesPath,
+                String downloadsDir
         ) {
             this.resourceRoot = resourceRoot;
             this.userDir = userDir;
             this.nativeLibraryDir = nativeLibraryDir;
             this.certificatesPath = certificatesPath;
+            this.downloadsDir = downloadsDir;
         }
     }
 
@@ -71,7 +75,11 @@ final class LadybirdRuntimeFiles {
                 resourceRoot.getAbsolutePath(),
                 userDir.getAbsolutePath(),
                 appContext.getApplicationInfo().nativeLibraryDir,
-                certificatesFile.getAbsolutePath());
+                certificatesFile.getAbsolutePath(),
+                // The user's own Downloads folder. An app needs no permission to
+                // add files of its own to it.
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
+                        .getAbsolutePath());
     }
 
     private static void extractZipAsset(AssetManager assetManager, String assetName, File targetDir)

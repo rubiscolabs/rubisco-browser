@@ -21,9 +21,9 @@ Future<void> initializeDownloads() async {
 }
 
 Future<String> _resolveDownloadsDirectory() async {
-  // getDownloadsDirectory() only has a real answer on desktop platforms;
-  // Android has no shared "Downloads" folder concept, so fall back to the
-  // app's own documents directory there.
+  // getDownloadsDirectory() only has a real answer on desktop platforms, so
+  // fall back to the app's own documents directory elsewhere. Android does not
+  // come here for a path: its engine saves to the system's Downloads folder.
   try {
     final dir = await getDownloadsDirectory();
     if (dir != null) return dir.path;

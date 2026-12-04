@@ -24,12 +24,14 @@ class LadybirdBindings {
     ffi.Pointer<ffi.Char> user_dir,
     ffi.Pointer<ffi.Char> native_library_dir,
     ffi.Pointer<ffi.Char> certificates_path,
+    ffi.Pointer<ffi.Char> downloads_dir,
   ) {
     return _configure_android_runtime(
       resource_root,
       user_dir,
       native_library_dir,
       certificates_path,
+      downloads_dir,
     );
   }
 
@@ -41,12 +43,14 @@ class LadybirdBindings {
             ffi.Pointer<ffi.Char>,
             ffi.Pointer<ffi.Char>,
             ffi.Pointer<ffi.Char>,
+            ffi.Pointer<ffi.Char>,
           )
         >
       >('configure_android_runtime');
   late final _configure_android_runtime = _configure_android_runtimePtr
       .asFunction<
         void Function(
+          ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,
           ffi.Pointer<ffi.Char>,

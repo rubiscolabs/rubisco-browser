@@ -1314,9 +1314,22 @@ class LadybirdController {
     _staticBindings.cancel_download(id);
   }
 
+  /// Whether [openDownload] does anything here.
+  static bool get canOpenDownloads => !Platform.isIOS;
+
   // Opens the downloaded file with the host OS's default handler.
   static void openDownload(int id) {
-    _staticBindings.open_download(id);
+    if (!Platform.isAndroid) {
+      _staticBindings.open_download(id);
+      return;
+    }
+    // Android opens files through its own API, which the engine cannot reach.
+    for (final download in downloadsNotifier.value) {
+      if (download.id != id) continue;
+      const MethodChannel('ladybird').invokeMethod<void>('openDownload', {
+        'path': download.destination,
+      }).ignore();
+    }
   }
 
   // Reveals the downloaded file in the host OS's file manager.

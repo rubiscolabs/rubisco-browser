@@ -66,6 +66,7 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
     private MethodChannel channel;
     private PageAutofill autofill;
     private PointerCapture pointerCapture;
+    private Context applicationContext;
     private TextureRegistry textureRegistry;
     private boolean pumpScheduled = false;
     private long pumpRequests = 0;
@@ -75,6 +76,7 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
     @Override
     public void onAttachedToEngine(FlutterPlugin.FlutterPluginBinding flutterPluginBinding) {
         textureRegistry = flutterPluginBinding.getTextureRegistry();
+        applicationContext = flutterPluginBinding.getApplicationContext();
         channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), "ladybird");
         channel.setMethodCallHandler(this);
         autofill = new PageAutofill(flutterPluginBinding.getBinaryMessenger());
@@ -87,7 +89,8 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
                     runtimeConfiguration.resourceRoot,
                     runtimeConfiguration.userDir,
                     runtimeConfiguration.nativeLibraryDir,
-                    runtimeConfiguration.certificatesPath);
+                    runtimeConfiguration.certificatesPath,
+                    runtimeConfiguration.downloadsDir);
         } catch (Exception exception) {
             throw new RuntimeException("Failed to prepare Ladybird Android runtime", exception);
         }
@@ -140,6 +143,10 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
                 return;
             case "getTextureDiagnostics":
                 getTextureDiagnostics(call, result);
+                return;
+            case "openDownload":
+                DownloadOpener.open(applicationContext, call.argument("path"));
+                result.success(null);
                 return;
             default:
                 result.notImplemented();
@@ -473,7 +480,8 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
             String resourceRoot,
             String userDir,
             String nativeLibraryDir,
-            String certificatesPath);
+            String certificatesPath,
+            String downloadsDir);
 
     private static native void nativeSetDisplayRefreshRate(double refreshRate);
 
