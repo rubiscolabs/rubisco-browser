@@ -343,6 +343,7 @@ configure<LibraryExtension> {
                                     "ladybird_plugin",
                                     "engine",
                                     "AudioServer",
+                                    "CameraServer",
                                     "Compositor",
                                     "ImageDecoder",
                                     "MediaServer",
