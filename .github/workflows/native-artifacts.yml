@@ -944,6 +944,7 @@ jobs:
       GH_TOKEN: ${{ github.token }}
       TAG: ${{ needs.plan.outputs.tag }}
       FINGERPRINT: ${{ needs.plan.outputs.fingerprint }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -958,9 +959,14 @@ jobs:
           if ! gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             # A pre-release that is not "latest", so that it never stands in for
             # an app release (the v* tags).
+            #
+            # The tag goes on the default branch, not on the commit that was
+            # built: once the workflows there differ from that commit's, GitHub
+            # refuses the job's token a tag on it (403). The notes say which
+            # commit it was.
             gh release create "$TAG" \
               --repo "$GITHUB_REPOSITORY" \
-              --target "$GITHUB_SHA" \
+              --target "$DEFAULT_BRANCH" \
               --title "libbird native $FINGERPRINT" \
               --notes "Prebuilt native code for libbird's source fingerprint \`$FINGERPRINT\`, used by \`LIBBIRD_NATIVE_MODE=prebuilt\` and \`auto\`. Built from $GITHUB_SHA." \
               --prerelease \
