@@ -39,11 +39,12 @@ on:
         type: boolean
         default: false
 
-# A newer push has a newer fingerprint, which makes a build that is still going
-# one for source nobody will ask for.
+# A build that is going is left to finish, so that what it has built is published
+# and its caches are saved. One run waits behind it, and a newer push takes that
+# run's place.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 permissions:
   contents: read
