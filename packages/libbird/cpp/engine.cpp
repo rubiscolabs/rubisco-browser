@@ -2197,7 +2197,11 @@ public:
   // ViewImplementation::handle_resize()/set_window_size(); the device pixel
   // ratio still comes from Flutter, which is what libbird's set_zoom() sets.
   void push_viewport() {
-    set_window_size(Gfx::IntSize{m_viewport_width, m_viewport_height});
+    // Unlike the viewport, the window is sized in the screen's logical pixels:
+    // pages get it as it is, as outerWidth and outerHeight.
+    auto const ratio = m_device_pixel_ratio > 0 ? m_device_pixel_ratio : 1.0;
+    set_window_size(Gfx::IntSize{AK::round_to<int>(m_viewport_width / ratio),
+                                 AK::round_to<int>(m_viewport_height / ratio)});
     handle_resize();
   }
 
