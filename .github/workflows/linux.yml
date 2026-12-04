@@ -48,6 +48,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
+      # Here, so that a tag that cannot be released fails before the long build.
+      - uses: ./.github/actions/release-version
+        id: version
+
       # The Ladybird engine build (vcpkg + ffmpeg + skia + ...) needs far more
       # than the ~14GB free on a stock runner.
       - name: Free up disk space
@@ -132,7 +136,7 @@ jobs:
       # CMake drives the native build: configuring the ladybird plugin builds
       # Ladybird, and the engine builds along with the app.
       - name: Build Linux app
-        run: flutter build linux --${{ env.BUILD_MODE }} --verbose
+        run: flutter build linux --${{ env.BUILD_MODE }} --verbose ${{ steps.version.outputs.args }}
 
       # vcpkg/autoconf logs only exist on the runner's disk, so keep them on failure.
       - name: Upload native build logs

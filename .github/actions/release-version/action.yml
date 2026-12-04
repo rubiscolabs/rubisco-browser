@@ -1,0 +1,49 @@
+name: Release version
+description: >-
+  For a build of a `vX.Y.Z` tag, the flags that give `flutter build` the tag's
+  version and a build number worked out from it, so that neither has to be
+  written in pubspec.yaml. Nothing for any other build. Fails for a tag that is
+  not of that form, or not higher than every other one: Android does not install
+  an update with a lower build number.
+
+outputs:
+  args:
+    description: Flags for `flutter build`, empty unless a tag is being built
+    value: ${{ steps.version.outputs.args }}
+
+runs:
+  using: composite
+  steps:
+    - id: version
+      shell: bash
+      run: |
+        [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" == v* ]] || exit 0
+
+        # Three digits at most for minor and patch, as each has that much of the
+        # build number. Android allows build numbers up to 2100000000.
+        form='^v(0|[1-9][0-9]{0,3})\.(0|[1-9][0-9]{0,2})\.(0|[1-9][0-9]{0,2})$'
+        number() {
+          [[ "$1" =~ $form ]] || return 1
+          echo $((BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + BASH_REMATCH[3]))
+        }
+        fail() {
+          echo "::error::$1"
+          exit 1
+        }
+
+        build=$(number "$GITHUB_REF_NAME") ||
+          fail "$GITHUB_REF_NAME is not a release tag: use vX.Y.Z, with Y and Z under 1000"
+        ((build > 0 && build <= 2100000000)) ||
+          fail "$GITHUB_REF_NAME gives build number $build, which Android does not allow"
+
+        # The checkout is shallow and has no other tags, so they are asked for.
+        tags=$(git ls-remote --tags --refs origin 'v*') || fail "Could not list the existing tags"
+        while read -r _ ref; do
+          tag="${ref#refs/tags/}"
+          [[ "$tag" != "$GITHUB_REF_NAME" ]] || continue
+          other=$(number "$tag") || continue
+          ((build > other)) || fail "$GITHUB_REF_NAME is not higher than the existing tag $tag"
+        done <<<"$tags"
+
+        echo "Version ${GITHUB_REF_NAME#v}, build number $build"
+        echo "args=--build-name=${GITHUB_REF_NAME#v} --build-number=$build" >> "$GITHUB_OUTPUT"

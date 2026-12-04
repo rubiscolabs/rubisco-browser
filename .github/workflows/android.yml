@@ -44,6 +44,10 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
 
+      # Here, so that a tag that cannot be released fails before the long build.
+      - uses: ./.github/actions/release-version
+        id: version
+
       # The Ladybird engine build (vcpkg + ffmpeg + angle + ...) needs far more
       # than the ~14GB free on a stock runner.
       - name: Free up disk space
@@ -171,7 +175,7 @@ jobs:
         run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --${{ env.BUILD_MODE }} --verbose
+        run: flutter build apk --${{ env.BUILD_MODE }} --verbose ${{ steps.version.outputs.args }}
         env:
           GRADLE_OPTS: -Xmx4g
 
