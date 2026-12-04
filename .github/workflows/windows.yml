@@ -48,7 +48,9 @@ jobs:
           git config --system core.longpaths true
 
       # Ladybird and its dependencies need more than the runner has spare. None
-      # of these is used here.
+      # of these is used here. Deleting them takes minutes, and the space is not
+      # needed until well into the build, so they are deleted in the background,
+      # at once, while the job carries on.
       - name: Free up disk space
         shell: pwsh
         run: |
@@ -56,9 +58,10 @@ jobs:
           $unused = 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\ghcup', 'C:\Miniforge',
             'C:\hostedtoolcache\windows\CodeQL', 'C:\hostedtoolcache\windows\go'
           foreach ($path in $unused) {
-            if (Test-Path $path) { cmd /c rmdir /s /q "$path" }
+            if (Test-Path $path) {
+              Start-Process cmd -ArgumentList "/c rmdir /s /q `"$path`"" -WindowStyle Hidden
+            }
           }
-          Get-PSDrive C
 
       - uses: actions/checkout@v7.0.1
 
@@ -128,17 +131,17 @@ jobs:
           rustup default "$CHANNEL"
           cargo --version
 
+      # The Native artifacts workflow builds the same Ladybird the same way, and
+      # only it saves caches: a second set from here would not fit beside its
+      # own in the 10 GB a repository has.
       - name: Restore caches
         uses: actions/cache/restore@v6
-        id: cache
         with:
           path: |
             ${{ env.LADYBIRD_DIR }}/Build/caches
             ~/.cargo/registry
-          key: windows-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
-          restore-keys: |
-            windows-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
-            windows-
+          key: native-windows-${{ github.run_id }}
+          restore-keys: native-windows-
 
       - name: Flutter pub get
         run: flutter pub get
@@ -163,15 +166,6 @@ jobs:
 
       - name: Build Windows app
         run: flutter build windows --${{ env.BUILD_MODE }} --verbose
-
-      - name: Save caches
-        if: always() && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            ${{ env.LADYBIRD_DIR }}/Build/caches
-            ~/.cargo/registry
-          key: windows-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
 
       # vcpkg only prints "Command failed" in the job log; the compiler's
       # message is in the port's own log. Show the most recent ones here.

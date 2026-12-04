@@ -102,18 +102,18 @@ jobs:
           rustup default "$CHANNEL"
           cargo --version
 
+      # The Native artifacts workflow builds the same Ladybird the same way, and
+      # only it saves caches: a second set from here would not fit beside its
+      # own in the 10 GB a repository has.
       - name: Restore caches
         uses: actions/cache/restore@v6
-        id: cache
         with:
           path: |
             .ccache
             ${{ env.LADYBIRD_DIR }}/Build/caches
             ~/.cargo/registry
-          key: linux-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
-          restore-keys: |
-            linux-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
-            linux-
+          key: native-linux-${{ github.run_id }}
+          restore-keys: native-linux-
 
       - name: Bootstrap vcpkg
         working-directory: ${{ env.LADYBIRD_DIR }}
@@ -126,18 +126,6 @@ jobs:
       # Ladybird, and the engine builds along with the app.
       - name: Build Linux app
         run: flutter build linux --${{ env.BUILD_MODE }} --verbose
-
-      # Save even if the build failed: a partial ccache/vcpkg cache lets the
-      # next run resume instead of starting from scratch.
-      - name: Save caches
-        if: always() && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            .ccache
-            ${{ env.LADYBIRD_DIR }}/Build/caches
-            ~/.cargo/registry
-          key: linux-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
 
       # vcpkg/autoconf logs only exist on the runner's disk, so keep them on failure.
       - name: Upload native build logs

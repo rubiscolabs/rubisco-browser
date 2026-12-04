@@ -143,18 +143,18 @@ jobs:
           rustup default "$CHANNEL"
           cargo --version
 
+      # The Native artifacts workflow builds the same Ladybird the same way, and
+      # only it saves caches: a second set from here would not fit beside its
+      # own in the 10 GB a repository has.
       - name: Restore caches
         uses: actions/cache/restore@v6
-        id: cache
         with:
           path: |
             .ccache
             .ladybird-cache
             ~/.cargo/registry
-          key: android-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
-          restore-keys: |
-            android-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
-            android-
+          key: native-android-${{ github.run_id }}
+          restore-keys: native-android-
 
       - name: Bootstrap vcpkg
         working-directory: packages/libbird/third_party/ladybird
@@ -180,18 +180,6 @@ jobs:
             !packages/libbird/third_party/ladybird/Build/vcpkg-release/buildtrees/**/patch-*.log
           if-no-files-found: warn
           retention-days: 7
-
-      # Save even if the build failed: a partial ccache/vcpkg cache lets the
-      # next run resume instead of starting from scratch.
-      - name: Save caches
-        if: always() && steps.cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v6
-        with:
-          path: |
-            .ccache
-            .ladybird-cache
-            ~/.cargo/registry
-          key: android-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
 
       - name: Collect APK
         run: |

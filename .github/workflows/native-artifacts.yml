@@ -143,6 +143,9 @@ jobs:
     if: needs.plan.outputs.build_macos == 'true'
     # Apple Silicon: libbird only builds arm64 (see ladybird.podspec).
     runs-on: macos-26
+    permissions:
+      actions: write # to delete superseded caches
+      contents: read
     timeout-minutes: 360
     env:
       # Ladybird builds for macOS 14.4 and up, and the app that embeds it cannot
@@ -243,6 +246,10 @@ jobs:
             ~/.cargo/registry
           key: native-macos-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
 
+      - uses: ./.github/actions/prune-caches
+        with:
+          prefix: native-macos-
+
       # vcpkg/autoconf logs only exist on the runner's disk, so keep them on failure.
       - name: Upload native build logs
         if: failure()
@@ -284,6 +291,9 @@ jobs:
     if: needs.plan.outputs.build_ios == 'true'
     # Cross compiled from Apple Silicon, for devices only.
     runs-on: macos-26
+    permissions:
+      actions: write # to delete superseded caches
+      contents: read
     timeout-minutes: 360
     env:
       CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -364,6 +374,10 @@ jobs:
             ~/.cargo/registry
           key: native-ios-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
 
+      - uses: ./.github/actions/prune-caches
+        with:
+          prefix: native-ios-
+
       - name: Upload native build logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -399,6 +413,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.build_android == 'true'
     runs-on: ubuntu-24.04
+    permissions:
+      actions: write # to delete superseded caches
+      contents: read
     timeout-minutes: 360
     env:
       NDK_VERSION: 29.0.13599879
@@ -523,6 +540,10 @@ jobs:
             ~/.cargo/registry
           key: native-android-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
 
+      - uses: ./.github/actions/prune-caches
+        with:
+          prefix: native-android-
+
       - name: Upload native build logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -562,6 +583,9 @@ jobs:
     # Ladybird needs Qt 6.10 or newer to configure, which 26.04 is the first
     # Ubuntu to have. It also sets the oldest system a copy works on.
     runs-on: ubuntu-26.04
+    permissions:
+      actions: write # to delete superseded caches
+      contents: read
     timeout-minutes: 360
     env:
       # A copy has to run on CPUs other than the runner's. Without this Ladybird
@@ -652,6 +676,10 @@ jobs:
             ~/.cargo/registry
           key: native-linux-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
 
+      - uses: ./.github/actions/prune-caches
+        with:
+          prefix: native-linux-
+
       - name: Upload native build logs
         if: failure()
         uses: actions/upload-artifact@v4
@@ -691,6 +719,9 @@ jobs:
     needs: plan
     if: needs.plan.outputs.build_windows == 'true'
     runs-on: windows-2025
+    permissions:
+      actions: write # to delete superseded caches
+      contents: read
     timeout-minutes: 360
     defaults:
       run:
@@ -707,7 +738,9 @@ jobs:
           git config --system core.longpaths true
 
       # Ladybird and its dependencies need more than the runner has spare. None
-      # of these is used here.
+      # of these is used here. Deleting them takes minutes, and the space is not
+      # needed until well into the build, so they are deleted in the background,
+      # at once, while the job carries on.
       - name: Free up disk space
         shell: pwsh
         run: |
@@ -715,9 +748,10 @@ jobs:
           $unused = 'C:\Android', 'C:\Program Files (x86)\Android', 'C:\ghcup', 'C:\Miniforge',
             'C:\hostedtoolcache\windows\CodeQL', 'C:\hostedtoolcache\windows\go'
           foreach ($path in $unused) {
-            if (Test-Path $path) { cmd /c rmdir /s /q "$path" }
+            if (Test-Path $path) {
+              Start-Process cmd -ArgumentList "/c rmdir /s /q `"$path`"" -WindowStyle Hidden
+            }
           }
-          Get-PSDrive C
 
       - uses: actions/checkout@v7.0.1
 
@@ -807,6 +841,10 @@ jobs:
             ${{ env.LADYBIRD_DIR }}/Build/caches
             ~/.cargo/registry
           key: native-windows-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
+
+      - uses: ./.github/actions/prune-caches
+        with:
+          prefix: native-windows-
 
       # vcpkg only prints "Command failed" in the job log; the compiler's
       # message is in the port's own log. Show the most recent ones here.
