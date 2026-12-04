@@ -43,7 +43,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PACKAGE_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 VERSION_FILE="${PACKAGE_ROOT}/third_party/ladybird.version"
 
-REPOSITORY="${LIBBIRD_NATIVE_REPO:-EricApostal/flutterbird}"
+REPOSITORY="${LIBBIRD_NATIVE_REPO:-rubiscolabs/rubisco-browser}"
 BASE_URL="${LIBBIRD_NATIVE_BASE_URL:-https://github.com/${REPOSITORY}/releases/download}"
 CACHE_DIR="${LIBBIRD_NATIVE_CACHE:-${XDG_CACHE_HOME:-${HOME}/.cache}/libbird-native}"
 
@@ -291,28 +291,13 @@ required_entries() {
   esac
 }
 
-# SDL's Android Java comes to the build in one of two forms: the sources, copied
-# out of vcpkg's build tree (sdl3Java), or a jar that vcpkg packaged (sdl3Jar),
-# which the Gradle build uses in place of the sources when there is one. A copy
-# holds whichever form the build it was made from used, and needs one of them.
-has_sdl3_java() {
-  local root="$1"
-  if [[ -d "${root}/sdl3Java" && -n "$(ls -A "${root}/sdl3Java" 2>/dev/null)" ]]; then
-    return 0
-  fi
-  if compgen -G "${root}/sdl3Jar/*.jar" >/dev/null; then
-    return 0
-  fi
-  return 1
-}
-
 check_required_entries() {
   local platform="$1" root="$2" entry missing=()
   for entry in $(required_entries "${platform}"); do
     [[ -e "${root}/${entry}" ]] || missing+=("${entry}")
   done
-  if [[ "${platform}" == android-arm64-v8a ]] && ! has_sdl3_java "${root}"; then
-    missing+=("SDL3 Java (sdl3Java or sdl3Jar)")
+  if [[ "${platform}" == android-arm64-v8a ]] && ! compgen -G "${root}/sdl3Jar/*.jar" >/dev/null; then
+    missing+=("sdl3Jar/*.jar")
   fi
   if ((${#missing[@]} > 0)); then
     die "${root} is missing: ${missing[*]}"
@@ -381,28 +366,9 @@ package_android_stage() {
   done
   cp "${ladybird_build}/generated/ladybirdAssets/ladybird-assets.zip" "${stage}/ladybirdAssets/"
 
-  # SDL's Java, in the form the build used (see has_sdl3_java). A fresh vcpkg
-  # build has the jar and never copies sources, which is why neither form can be
-  # taken for granted.
-  if [[ -d "${ladybird_build}/generated/sdl3Java" ]]; then
-    cp -R "${ladybird_build}/generated/sdl3Java" "${stage}/sdl3Java"
-  fi
-  local ladybird_dir="${LIBBIRD_LADYBIRD_DIR:-${PACKAGE_ROOT}/third_party/ladybird}"
-  local jar index=0
-  # One form only: with the sources shipped, the jar would define every SDL
-  # class a second time (R8: "Type org.libsdl.app... is defined multiple times").
-  if [[ ! -d "${stage}/sdl3Java" && -d "${ladybird_dir}/Build/vcpkg-release/packages" ]]; then
-    while IFS= read -r jar; do
-      [[ -n "${jar}" ]] || continue
-      mkdir -p "${stage}/sdl3Jar"
-      # A prefix keeps jars of the same name from different packages apart.
-      cp "${jar}" "${stage}/sdl3Jar/$(printf '%02d' "${index}")-$(basename "${jar}")"
-      index=$((index + 1))
-    done < <(find "${ladybird_dir}/Build/vcpkg-release/packages" -type f \
-      \( -name 'SDL3.jar' -o -name 'SDL3-*.jar' \) ! -name '*-sources.jar' | LC_ALL=C sort)
-  fi
-  has_sdl3_java "${stage}" ||
-    die "found neither SDL3 Java sources under ${ladybird_build}/generated/sdl3Java nor an SDL3 jar under ${ladybird_dir}/Build/vcpkg-release/packages"
+  compgen -G "${ladybird_build}/generated/sdl3Jar/*.jar" >/dev/null ||
+    die "no SDL3 jar under ${ladybird_build}/generated/sdl3Jar"
+  cp -R "${ladybird_build}/generated/sdl3Jar" "${stage}/sdl3Jar"
 }
 
 # Rewrites where Ladybird's libraries and helper processes look for libraries.

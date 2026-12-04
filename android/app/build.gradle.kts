@@ -1,9 +1,19 @@
 import com.android.build.api.dsl.ApplicationExtension
+import java.util.Properties
 
 plugins {
     id("com.android.application")
     // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
+}
+
+// The app's own signing key, named by android/key.properties, which stays out of
+// git. Android only updates an app with a build signed by the same key.
+val keyProperties = Properties().apply {
+    val file = rootProject.file("key.properties")
+    if (file.exists()) {
+        file.inputStream().use { load(it) }
+    }
 }
 
 configure<ApplicationExtension> {
@@ -28,11 +38,25 @@ configure<ApplicationExtension> {
         versionName = flutter.versionName
     }
 
+    // Without a key of its own, a build is signed with this machine's debug key.
+    val appSigning = if (keyProperties.isEmpty) {
+        signingConfigs.getByName("debug")
+    } else {
+        signingConfigs.create("app") {
+            storeFile = file(keyProperties.getProperty("storeFile"))
+            storePassword = keyProperties.getProperty("storePassword")
+            keyAlias = keyProperties.getProperty("keyAlias")
+            keyPassword = keyProperties.getProperty("keyPassword")
+        }
+    }
+
+    // Debug builds too, so that either kind installs over the other.
     buildTypes {
+        debug {
+            signingConfig = appSigning
+        }
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = appSigning
         }
     }
 

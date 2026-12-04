@@ -69,6 +69,35 @@ jobs:
           distribution: temurin
           java-version: 17
 
+      # Android only updates an installed app with an APK signed by the same key.
+      # Done this early so that a wrong secret fails now, not hours into the build.
+      - name: Set up the signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$KEYSTORE_BASE64" ]]; then
+            # Pull requests from forks are given no secrets.
+            if [[ "$GITHUB_REF" == refs/tags/* ]]; then
+              echo "::error::A release needs the signing key secrets."
+              exit 1
+            fi
+            echo "::warning::No signing key: this APK gets a throwaway debug key and cannot update an installed copy."
+            exit 0
+          fi
+          store="$RUNNER_TEMP/upload-keystore.jks"
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$store"
+          # Fails unless the alias and both passwords open the key.
+          keytool -certreq -keystore "$store" -alias "$KEY_ALIAS" \
+            -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD \
+            -file "$RUNNER_TEMP/signing.csr"
+          # A properties file reads backslashes as escapes.
+          printf 'storeFile=%s\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+            "$store" "${KEYSTORE_PASSWORD//\\/\\\\}" "$KEY_ALIAS" "${KEY_PASSWORD//\\/\\\\}" \
+            > android/key.properties
+
       - uses: gradle/actions/setup-gradle@v6
 
       - name: Fetch from a mirror of Maven Central

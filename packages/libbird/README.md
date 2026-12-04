@@ -61,7 +61,7 @@ exception is the Java plugin's `native` method signatures, which have to match t
 change them, build a new copy, or use `local`.
 
 Copies are downloaded from the release `libbird-native-<fingerprint>` of
-`EricApostal/flutterbird`, verified against their SHA-256, and cached in
+`rubiscolabs/rubisco-browser`, verified against their SHA-256, and cached in
 `~/.cache/libbird-native`. For a fork or a mirror, set `LIBBIRD_NATIVE_REPO` or
 `LIBBIRD_NATIVE_BASE_URL`. A private repository works if the GitHub CLI (`gh`) is signed in.
 
@@ -76,7 +76,7 @@ What is in a copy:
 - **macOS:** the contents of `cpp/build/LadybirdBundle` (the engine, Ladybird's libraries, its helper
   processes, resources and ICU data), unpacked into the same place a local build puts them.
 - **Android:** the native libraries a local build packages (the engine, the plugin, the helper
-  processes, the C++ runtime), plus Ladybird's assets and the SDL3 Java sources, unpacked into the
+  processes, the C++ runtime), plus Ladybird's assets and the SDL3 jar, unpacked into the
   Gradle build's `generated/` directory.
 - **Linux:** laid out like the app bundle (`lib/` with the engine and the libraries, `libexec/` with
   the helper processes, `share/` with resources), unpacked into `cpp/build/LadybirdBundleLinux`.
@@ -155,4 +155,4 @@ settings, where the user chooses it.
 It should also be noted that ladybird itself is very early, so you'll encounter a mix of issues introduced by both this library and Ladybird.
 
 ## Why?
-Mostly because it's fun. I want to learn more low level Flutter stuff with Textures and such. Also, Ladybird is cool to work with and I am looking to implement [FlutterBird](github.com/EricApostal/flutterbird), a *creatively named* Flutter-based frontend for Ladybird.
+Mostly because it's fun. I want to learn more low level Flutter stuff with Textures and such. Also, Ladybird is cool to work with and I am looking to implement [FlutterBird](https://github.com/rubiscolabs/rubisco-browser), a *creatively named* Flutter-based frontend for Ladybird.

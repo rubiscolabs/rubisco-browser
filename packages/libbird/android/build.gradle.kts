@@ -12,7 +12,6 @@ plugins {
 val packageBuildDir = layout.buildDirectory.get().asFile
 val cacheDir = System.getenv("LADYBIRD_CACHE_DIR") ?: "$packageBuildDir/caches"
 val sourceDir = layout.projectDirectory.dir("../third_party/ladybird").asFile.absolutePath
-val generatedSdl3JavaDir = layout.buildDirectory.dir("generated/sdl3Java").get().asFile.absolutePath
 val lagomToolsInstallDir = layout.buildDirectory.dir("lagom-tools-install")
 val ladybirdHelperJniDir = layout.buildDirectory.dir("generated/ladybirdHelperJniLibs")
 val ladybirdVersionFile = layout.projectDirectory.file("../third_party/ladybird.version").asFile
@@ -44,8 +43,8 @@ logger.lifecycle(
 )
 
 // A prebuilt copy is unpacked into the generated directories that a local build
-// fills (the helper processes and engine libraries, the assets, the SDL3 Java
-// sources), so everything after this point treats the two alike.
+// fills (the helper processes and engine libraries, the assets, SDL3's jar), so
+// everything after this point treats the two alike.
 val fetchPrebuiltNative = tasks.register<Exec>("fetchPrebuiltNative") {
     group = "libbird"
     description = "Unpacks the prebuilt native copy that matches this source."
@@ -85,56 +84,6 @@ if (!usePrebuiltNative) {
         "RequestServer", "SystemProbe", "VideoDecoderServer", "WebContent",
     ).forEach { name ->
         helperLibs.resolve("lib$name.so").delete()
-    }
-}
-
-data class Sdl3JavaInputs(val jar: File?, val sourceDirs: List<File>)
-
-fun Project.resolveSdl3JavaInputs(sourceDir: String): Sdl3JavaInputs {
-    val vcpkgRoot = "$sourceDir/Build/vcpkg-release"
-    val jar = fileTree("$vcpkgRoot/packages") {
-        include("**/SDL3.jar")
-        include("**/SDL3-*.jar")
-        exclude("**/*-sources.jar")
-    }.files.minByOrNull { it.path }
-
-    val sourceDirs = if (jar == null) {
-        val javaDirs = fileTree("$vcpkgRoot/buildtrees/sdl3") {
-            include("**/android-project/app/src/main/java/**/*.java")
-        }.files.mapNotNull { file ->
-            var current: File? = file
-            while (current != null && current.name != "java") {
-                current = current.parentFile
-            }
-            current
-        }.distinct()
-
-        // vcpkg keeps every SDL source tree it has extracted (one per version
-        // it has built), and their Java sources are the same files. Only the
-        // newest one matches the SDL that was built, and mixing trees both
-        // duplicates files and can pair classes from different versions.
-        fun sdl3TreeName(javaDir: File) =
-            javaDir.path.substringAfter("buildtrees/sdl3/src/").substringBefore('/')
-
-        fun sdl3TreeVersion(javaDir: File): String =
-            Regex("""(\d+)\.(\d+)\.(\d+)""").find(sdl3TreeName(javaDir))
-                ?.groupValues?.drop(1)
-                ?.joinToString("") { it.padStart(6, '0') }
-                ?: ""
-
-        val newestTree = javaDirs.maxByOrNull { sdl3TreeVersion(it) + sdl3TreeName(it) }
-            ?.let { sdl3TreeName(it) }
-        javaDirs.filter { sdl3TreeName(it) == newestTree }.sortedBy { it.path }
-    } else {
-        emptyList()
-    }
-
-    return Sdl3JavaInputs(jar = jar, sourceDirs = sourceDirs)
-}
-
-fun verifySdl3JavaInputs(inputs: Sdl3JavaInputs) {
-    check(inputs.jar != null || inputs.sourceDirs.isNotEmpty()) {
-        "Unable to locate SDL Android Java sources. Expected either packaged SDL3 Java artifacts or unpacked SDL buildtree sources under Build/vcpkg-release."
     }
 }
 
@@ -251,29 +200,6 @@ fun javaCompileVariantName(taskName: String): String? {
     return variantName.takeIf { it.isNotEmpty() }
 }
 
-val prepareSdl3Java = tasks.register("prepareSdl3Java") {
-    doLast {
-        val inputs = resolveSdl3JavaInputs(sourceDir)
-        verifySdl3JavaInputs(inputs)
-        if (inputs.sourceDirs.isNotEmpty()) {
-            // sync, not copy: a source file the SDL in use no longer has must
-            // not linger from an earlier version.
-            sync {
-                from(inputs.sourceDirs)
-                into(generatedSdl3JavaDir)
-                duplicatesStrategy = DuplicatesStrategy.EXCLUDE
-            }
-        }
-    }
-}
-
-val verifySdl3JavaInputsTask = tasks.register("verifySdl3JavaInputs") {
-    group = "verification"
-    description = "Verifies SDL Android Java inputs exist after externalNativeBuild."
-
-    doLast { verifySdl3JavaInputs(resolveSdl3JavaInputs(sourceDir)) }
-}
-
 if (usePrebuiltNative) {
     // Nothing is compiled: what the native build would have produced is
     // unpacked first, before anything reads those directories.
@@ -302,8 +228,6 @@ if (usePrebuiltNative) {
     }
 
     tasks.withType<JavaCompile>().configureEach {
-        dependsOn(prepareSdl3Java)
-
         val variantName = javaCompileVariantName(name) ?: return@configureEach
         dependsOn(tasks.matching {
             it.name == "generateJsonModel$variantName" ||
@@ -311,8 +235,11 @@ if (usePrebuiltNative) {
         })
     }
 
-    tasks.matching { it.name.startsWith("buildCMake") || it.name.startsWith("externalNativeBuild") }.configureEach {
-        finalizedBy(verifySdl3JavaInputsTask)
+    // The native build is also what puts out SDL's jar, so it comes before the
+    // jar is packed.
+    tasks.matching { it.name.startsWith("sync") && it.name.endsWith("LibJars") }.configureEach {
+        val variantName = name.removePrefix("sync").removeSuffix("LibJars")
+        dependsOn(tasks.matching { it.name == "externalNativeBuild$variantName" })
     }
 }
 
@@ -388,41 +315,13 @@ extensions.configure<LibraryAndroidComponentsExtension> {
     onVariants { variant ->
         variant.sources.assets?.addStaticSourceDirectory(
             layout.buildDirectory.dir("generated/ladybirdAssets").get().asFile.absolutePath)
-        variant.sources.java?.addStaticSourceDirectory(generatedSdl3JavaDir)
         variant.sources.jniLibs?.addStaticSourceDirectory(ladybirdHelperJniDir.get().asFile.absolutePath)
     }
 }
 
 dependencies {
-    implementation(fileTree("$sourceDir/Build/vcpkg-release/packages") {
-        include("**/SDL3.jar")
-        include("**/SDL3-*.jar")
-        exclude("**/*-sources.jar")
-    })
-
-    if (usePrebuiltNative) {
-        // There is no vcpkg tree to find SDL's jar in, so a prebuilt copy brings
-        // it (when the build it came from used the jar rather than the sources,
-        // see tool/libbird_native.sh), unpacked next to the other generated files.
-        //
-        // Sources win when the copy has both: they are compiled into this
-        // plugin, so adding the jar as well defines every SDL class twice and
-        // R8 refuses the build ("Type org.libsdl.app... is defined multiple
-        // times"). Decided when the classpath is resolved, not here, because
-        // the copy is unpacked by a task that runs after configuration.
-        val sdl3JavaDir = layout.buildDirectory.dir("generated/sdl3Java")
-        val sdl3JarDir = layout.buildDirectory.dir("generated/sdl3Jar")
-        implementation(
-            files(
-                providers.provider {
-                    val sources = sdl3JavaDir.get().asFile
-                    if (sources.isDirectory && !sources.list().isNullOrEmpty()) {
-                        emptyList<File>()
-                    } else {
-                        fileTree(sdl3JarDir) { include("*.jar") }.files.toList()
-                    }
-                }
-            )
-        )
-    }
+    // The native build puts SDL's jar here, and a prebuilt copy brings it to the
+    // same place. The tree is read when the classpath is resolved, by which time
+    // either has happened.
+    implementation(fileTree(layout.buildDirectory.dir("generated/sdl3Jar")) { include("*.jar") })
 }

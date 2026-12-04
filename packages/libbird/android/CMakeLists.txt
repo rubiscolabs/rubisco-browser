@@ -107,6 +107,27 @@ if (ANDROID AND LADYBIRD_HELPER_JNI_DIR)
     endforeach()
 endif()
 
+# SDL's Java half is a jar in vcpkg's installed tree, whose place only this build
+# knows. Gradle takes it from a directory beside the helpers'.
+if (ANDROID AND LADYBIRD_HELPER_JNI_DIR)
+    set(sdl3_installed_jar_dir "${VCPKG_INSTALLED_DIR}/${VCPKG_TARGET_TRIPLET}/share/java/SDL3")
+    file(GLOB sdl3_jars "${sdl3_installed_jar_dir}/SDL3-*.jar")
+    list(FILTER sdl3_jars EXCLUDE REGEX "-sources\\.jar$")
+    if (NOT sdl3_jars)
+        message(FATAL_ERROR "vcpkg installed no SDL3 jar in ${sdl3_installed_jar_dir}")
+    endif()
+    cmake_path(SET sdl3_jar_dir NORMALIZE "${LADYBIRD_HELPER_JNI_DIR}/../sdl3Jar")
+    # Emptied first: a second jar of SDL, from a prebuilt copy or an earlier
+    # version, would define every class twice.
+    add_custom_target(sdl3_java_jar
+        COMMAND ${CMAKE_COMMAND} -E rm -rf "${sdl3_jar_dir}"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${sdl3_jar_dir}"
+        COMMAND ${CMAKE_COMMAND} -E copy ${sdl3_jars} "${sdl3_jar_dir}"
+        VERBATIM
+    )
+    add_dependencies(${PLUGIN_NAME} sdl3_java_jar)
+endif()
+
 # TODO: This is a workaround for a bug in ladybird. This is actually handled,
 # but android is not included in that check
 if (ANDROID AND NOT BUILD_SHARED_LIBS)
