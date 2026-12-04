@@ -1,7 +1,7 @@
 name: Prune caches
 description: >-
-  Deletes all but the newest of a branch's caches whose keys start with a
-  prefix. A repository's caches are limited to 10 GB, and GitHub keeps
+  Deletes all of a branch's caches whose keys start with a prefix but the one
+  from the latest run (keys end in `-<run id>`). A repository's caches are limited to 10 GB, and GitHub keeps
   superseded ones until it needs the room, when what it evicts may be one that
   is still wanted. The job needs the `actions: write` permission.
 
@@ -20,8 +20,8 @@ runs:
         PREFIX: ${{ inputs.prefix }}
       # A cache that cannot be listed or deleted is no reason to fail a build.
       run: |
-        gh cache list --ref "$GITHUB_REF" --key "$PREFIX" --sort created_at --order desc \
-          --limit 100 --json id --jq '.[1:][].id' |
+        gh cache list --ref "$GITHUB_REF" --key "$PREFIX" --limit 100 --json id,key \
+          --jq 'sort_by(.key | split("-") | last | tonumber) | reverse | .[1:][].id' |
           while read -r id; do
             gh cache delete "$id" || echo "::warning::Could not delete cache $id"
           done || echo "::warning::Could not prune the $PREFIX caches"

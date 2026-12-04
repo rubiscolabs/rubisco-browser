@@ -39,12 +39,16 @@ on:
         type: boolean
         default: false
 
-# A build that is going is left to finish, so that what it has built is published
-# and its caches are saved. One run waits behind it, and a newer push takes that
-# run's place.
+# The newest two runs on a branch are left going, and a third cancels the one
+# before those. Odd and even run numbers are separate groups, which is checked
+# by the last digit as expressions have no arithmetic.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{
+    endsWith(github.run_number, '0') || endsWith(github.run_number, '2') ||
+    endsWith(github.run_number, '4') || endsWith(github.run_number, '6') ||
+    endsWith(github.run_number, '8') }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -236,8 +240,15 @@ jobs:
           make -j"$(sysctl -n hw.ncpu)"
 
       # Save even if the build failed so a retry resumes from the caches.
+      - name: Look for a newer run's cache
+        if: always()
+        id: newer
+        uses: ./.github/actions/newer-cache
+        with:
+          prefix: native-macos-
+
       - name: Save caches
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: always() && steps.cache.outputs.cache-hit != 'true' && steps.newer.outputs.exists != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -364,8 +375,15 @@ jobs:
         run: bash packages/libbird/tool/build_ios.sh
 
       # Save even if the build failed so a retry resumes from the caches.
+      - name: Look for a newer run's cache
+        if: always()
+        id: newer
+        uses: ./.github/actions/newer-cache
+        with:
+          prefix: native-ios-
+
       - name: Save caches
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: always() && steps.cache.outputs.cache-hit != 'true' && steps.newer.outputs.exists != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -531,8 +549,15 @@ jobs:
         env:
           GRADLE_OPTS: -Xmx4g
 
+      - name: Look for a newer run's cache
+        if: always()
+        id: newer
+        uses: ./.github/actions/newer-cache
+        with:
+          prefix: native-android-
+
       - name: Save caches
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: always() && steps.cache.outputs.cache-hit != 'true' && steps.newer.outputs.exists != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -667,8 +692,15 @@ jobs:
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           cmake --build packages/libbird/cpp/build
 
+      - name: Look for a newer run's cache
+        if: always()
+        id: newer
+        uses: ./.github/actions/newer-cache
+        with:
+          prefix: native-linux-
+
       - name: Save caches
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: always() && steps.cache.outputs.cache-hit != 'true' && steps.newer.outputs.exists != 'true'
         uses: actions/cache/save@v6
         with:
           path: |
@@ -834,8 +866,15 @@ jobs:
             -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl
           cmake --build packages/libbird/cpp/build
 
+      - name: Look for a newer run's cache
+        if: always()
+        id: newer
+        uses: ./.github/actions/newer-cache
+        with:
+          prefix: native-windows-
+
       - name: Save caches
-        if: always() && steps.cache.outputs.cache-hit != 'true'
+        if: always() && steps.cache.outputs.cache-hit != 'true' && steps.newer.outputs.exists != 'true'
         uses: actions/cache/save@v6
         with:
           path: |

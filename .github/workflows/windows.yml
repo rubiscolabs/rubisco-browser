@@ -13,9 +13,16 @@ on:
         options: [release, debug]
         default: release
 
+# The newest two runs on a branch are left going, and a third cancels the one
+# before those. Odd and even run numbers are separate groups, which is checked
+# by the last digit as expressions have no arithmetic.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: false
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{
+    endsWith(github.run_number, '0') || endsWith(github.run_number, '2') ||
+    endsWith(github.run_number, '4') || endsWith(github.run_number, '6') ||
+    endsWith(github.run_number, '8') }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

@@ -1,0 +1,35 @@
+name: Newer cache
+description: >-
+  Says whether a run after this one has already saved a cache whose key starts
+  with a prefix. Runs can finish out of order, and a cache is restored by how
+  recently it was saved, so an older run must then save nothing. Keys end in
+  `-<run id>`, and run ids only go up.
+
+inputs:
+  prefix:
+    description: What the keys of the caches start with
+    required: true
+
+outputs:
+  exists:
+    description: "'true' if there is one"
+    value: ${{ steps.look.outputs.exists }}
+
+runs:
+  using: composite
+  steps:
+    - id: look
+      shell: bash
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        PREFIX: ${{ inputs.prefix }}
+      # A list that cannot be had is no reason to fail a build, or to lose its
+      # cache.
+      run: |
+        newest=$(gh cache list --ref "$GITHUB_REF" --key "$PREFIX" --limit 100 --json key \
+          --jq '[.[].key | split("-") | last | tonumber] | max // 0') || newest=0
+        if [ "${newest:-0}" -gt "$GITHUB_RUN_ID" ]; then
+          echo "A newer run has saved its cache: not saving this one."
+          echo "exists=true" >> "$GITHUB_OUTPUT"
+        fi
