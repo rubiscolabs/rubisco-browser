@@ -1402,6 +1402,7 @@ public:
 
   int m_view_id;
   double m_zoom{1.0};
+  bool m_desktop_site{false};
 
   // The hash the engine's stores know the current page's favicon by. Guarded by
   // m_info_mutex because the C ABI reads it from Flutter's thread.
@@ -2200,7 +2201,39 @@ public:
     handle_resize();
   }
 
-  void sync_device_pixel_ratio() { m_device_pixel_ratio = m_zoom; }
+  // A desktop site is laid out at least as wide as phone browsers lay one out,
+  // and drawn smaller to fit.
+  void sync_device_pixel_ratio() {
+    static constexpr double kDesktopSiteWidth = 980.0;
+    m_device_pixel_ratio =
+        m_desktop_site ? AK::min(m_zoom, m_viewport_width / kDesktopSiteWidth)
+                       : m_zoom;
+  }
+
+  void set_desktop_site(bool desktop_site) {
+    if (m_desktop_site == desktop_site)
+      return;
+    m_desktop_site = desktop_site;
+
+    // The user agent a desktop browser of this engine sends.
+#ifdef AK_OS_IOS
+#define DESKTOP_PLATFORM_STRING "Macintosh; Intel Mac OS X 10_15_7"
+#else
+#define DESKTOP_PLATFORM_STRING "X11; Linux x86_64"
+#endif
+    Optional<String> user_agent;
+    if (desktop_site)
+      user_agent = "Mozilla/5.0 (" DESKTOP_PLATFORM_STRING ") " BROWSER_NAME
+                   "/" BROWSER_VERSION " " SAD_COMPATIBILITY_HACK ""_string;
+#undef DESKTOP_PLATFORM_STRING
+    set_user_agent_override(move(user_agent));
+
+    sync_device_pixel_ratio();
+    push_viewport();
+    // The server answered the other kind of browser.
+    if (has_traversable())
+      reload();
+  }
 
   void set_display_metadata(Optional<u64> display_id, double refresh_rate,
                             double maximum_frames_per_second) {
@@ -4533,6 +4566,12 @@ void set_zoom(int view_id, double zoom) {
     it->second->m_zoom = zoom;
     it->second->update_zoom_scale();
   }
+}
+
+void set_desktop_site(int view_id, bool desktop_site) {
+  auto it = g_web_views.find(view_id);
+  if (it != g_web_views.end())
+    it->second->set_desktop_site(desktop_site);
 }
 
 void set_preferred_color_scheme(int view_id, int color_scheme) {

@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rubisco_browser/features/mobile/theme/mobile_theme.dart';
 import 'package:rubisco_browser/features/mobile/widgets/mobile_overlays.dart';
@@ -18,6 +19,7 @@ enum OverflowAction {
   addExtension,
   share,
   findInPage,
+  desktopSite,
   copy,
   paste,
   selectAll,
@@ -32,6 +34,7 @@ class OverflowMenuPage {
     required this.isBookmarked,
     required this.isWebPage,
     this.isAddonPage = false,
+    this.isDesktopSite = false,
   });
 
   final bool canGoBack;
@@ -44,6 +47,9 @@ class OverflowMenuPage {
 
   /// Whether it is an add-on's page, whose extension can be added from here.
   final bool isAddonPage;
+
+  /// Whether the tab asks for pages as a desktop browser gets them.
+  final bool isDesktopSite;
 }
 
 /// The toolbar's menu, as Chrome lays it out: a row of buttons about the page,
@@ -171,7 +177,25 @@ Future<OverflowAction?> showOverflowMenu({
             OverflowAction.findInPage,
             enabled: page.isWebPage,
           ),
-          if (page.isWebPage)
+          SwitchListTile(
+            contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+            horizontalTitleGap: 16,
+            secondary: Icon(
+              Icons.desktop_windows_outlined,
+              size: 22,
+              color: context.mobile.text,
+            ),
+            title: Text(
+              'Desktop site',
+              style: TextStyle(fontSize: 16, color: context.mobile.text),
+            ),
+            value: page.isDesktopSite,
+            onChanged: page.isWebPage
+                ? (_) => choose(OverflowAction.desktopSite)
+                : null,
+          ),
+          // Android users reach these by selecting on the page itself.
+          if (page.isWebPage && defaultTargetPlatform != TargetPlatform.android)
             Padding(
               padding: const EdgeInsets.only(left: 18, right: 8),
               child: SizedBox(

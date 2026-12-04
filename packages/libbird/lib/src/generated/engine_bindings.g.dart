@@ -291,6 +291,17 @@ class LadybirdBindings {
       );
   late final _set_zoom = _set_zoomPtr.asFunction<void Function(int, double)>();
 
+  void set_desktop_site(int view_id, bool desktop_site) {
+    return _set_desktop_site(view_id, desktop_site);
+  }
+
+  late final _set_desktop_sitePtr =
+      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Bool)>>(
+        'set_desktop_site',
+      );
+  late final _set_desktop_site = _set_desktop_sitePtr
+      .asFunction<void Function(int, bool)>();
+
   void set_preferred_color_scheme(int view_id, int color_scheme) {
     return _set_preferred_color_scheme(view_id, color_scheme);
   }
@@ -333,16 +344,8 @@ class LadybirdBindings {
   late final _set_display_metadata = _set_display_metadataPtr
       .asFunction<void Function(int, bool, int, double, double)>();
 
-  void set_screen_size(
-    int view_id,
-    int width,
-    int height,
-  ) {
-    return _set_screen_size(
-      view_id,
-      width,
-      height,
-    );
+  void set_screen_size(int view_id, int width, int height) {
+    return _set_screen_size(view_id, width, height);
   }
 
   late final _set_screen_sizePtr =
@@ -352,14 +355,8 @@ class LadybirdBindings {
   late final _set_screen_size = _set_screen_sizePtr
       .asFunction<void Function(int, int, int)>();
 
-  void set_view_visible(
-    int view_id,
-    bool visible,
-  ) {
-    return _set_view_visible(
-      view_id,
-      visible,
-    );
+  void set_view_visible(int view_id, bool visible) {
+    return _set_view_visible(view_id, visible);
   }
 
   late final _set_view_visiblePtr =
@@ -411,14 +408,8 @@ class LadybirdBindings {
         void Function(int, int, int, int, int, double, double, double)
       >();
 
-  void set_touch_result_callback(
-    int view_id,
-    TouchResultCallback callback,
-  ) {
-    return _set_touch_result_callback(
-      view_id,
-      callback,
-    );
+  void set_touch_result_callback(int view_id, TouchResultCallback callback) {
+    return _set_touch_result_callback(view_id, callback);
   }
 
   late final _set_touch_result_callbackPtr =
@@ -428,12 +419,8 @@ class LadybirdBindings {
   late final _set_touch_result_callback = _set_touch_result_callbackPtr
       .asFunction<void Function(int, TouchResultCallback)>();
 
-  ffi.Pointer<ffi.Char> get_focused_field_json(
-    int view_id,
-  ) {
-    return _get_focused_field_json(
-      view_id,
-    );
+  ffi.Pointer<ffi.Char> get_focused_field_json(int view_id) {
+    return _get_focused_field_json(view_id);
   }
 
   late final _get_focused_field_jsonPtr =
@@ -746,27 +733,43 @@ class LadybirdBindings {
   late final _unmark_text_from_input_method = _unmark_text_from_input_methodPtr
       .asFunction<void Function(int)>();
 
-  void commit_text_replacing(int view_id, ffi.Pointer<ffi.Char> text, int start, int length) {
+  void commit_text_replacing(
+    int view_id,
+    ffi.Pointer<ffi.Char> text,
+    int start,
+    int length,
+  ) {
     return _commit_text_replacing(view_id, text, start, length);
   }
 
   late final _commit_text_replacingPtr =
-      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Pointer<ffi.Char>, ffi.Int, ffi.Int)>>(
-        'commit_text_replacing',
-      );
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Void Function(ffi.Int, ffi.Pointer<ffi.Char>, ffi.Int, ffi.Int)
+        >
+      >('commit_text_replacing');
   late final _commit_text_replacing = _commit_text_replacingPtr
       .asFunction<void Function(int, ffi.Pointer<ffi.Char>, int, int)>();
 
-  void set_selection_from_input_method(int view_id, int anchor_offset, int focus_offset) {
-    return _set_selection_from_input_method(view_id, anchor_offset, focus_offset);
+  void set_selection_from_input_method(
+    int view_id,
+    int anchor_offset,
+    int focus_offset,
+  ) {
+    return _set_selection_from_input_method(
+      view_id,
+      anchor_offset,
+      focus_offset,
+    );
   }
 
   late final _set_selection_from_input_methodPtr =
       _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Int, ffi.Int)>>(
         'set_selection_from_input_method',
       );
-  late final _set_selection_from_input_method = _set_selection_from_input_methodPtr
-      .asFunction<void Function(int, int, int)>();
+  late final _set_selection_from_input_method =
+      _set_selection_from_input_methodPtr
+          .asFunction<void Function(int, int, int)>();
 
   ffi.Pointer<ffi.Char> get_input_method_state_json(int view_id) {
     return _get_input_method_state_json(view_id);
@@ -784,9 +787,9 @@ class LadybirdBindings {
   }
 
   late final _autofill_page_fieldsPtr =
-      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Pointer<ffi.Char>)>>(
-        'autofill_page_fields',
-      );
+      _lookup<
+        ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Pointer<ffi.Char>)>
+      >('autofill_page_fields');
   late final _autofill_page_fields = _autofill_page_fieldsPtr
       .asFunction<void Function(int, ffi.Pointer<ffi.Char>)>();
 
@@ -795,9 +798,9 @@ class LadybirdBindings {
   }
 
   late final _set_pointer_lock_callbackPtr =
-      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, PointerLockCallback)>>(
-        'set_pointer_lock_callback',
-      );
+      _lookup<
+        ffi.NativeFunction<ffi.Void Function(ffi.Int, PointerLockCallback)>
+      >('set_pointer_lock_callback');
   late final _set_pointer_lock_callback = _set_pointer_lock_callbackPtr
       .asFunction<void Function(int, PointerLockCallback)>();
 
@@ -812,14 +815,22 @@ class LadybirdBindings {
   late final _exit_pointer_lock = _exit_pointer_lockPtr
       .asFunction<void Function(int)>();
 
-  void dispatch_pointer_lock_motion(int view_id, double dx, double dy, int buttons, int modifiers) {
+  void dispatch_pointer_lock_motion(
+    int view_id,
+    double dx,
+    double dy,
+    int buttons,
+    int modifiers,
+  ) {
     return _dispatch_pointer_lock_motion(view_id, dx, dy, buttons, modifiers);
   }
 
   late final _dispatch_pointer_lock_motionPtr =
-      _lookup<ffi.NativeFunction<ffi.Void Function(ffi.Int, ffi.Double, ffi.Double, ffi.Int, ffi.Int)>>(
-        'dispatch_pointer_lock_motion',
-      );
+      _lookup<
+        ffi.NativeFunction<
+          ffi.Void Function(ffi.Int, ffi.Double, ffi.Double, ffi.Int, ffi.Int)
+        >
+      >('dispatch_pointer_lock_motion');
   late final _dispatch_pointer_lock_motion = _dispatch_pointer_lock_motionPtr
       .asFunction<void Function(int, double, double, int, int)>();
 

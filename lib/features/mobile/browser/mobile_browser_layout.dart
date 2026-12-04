@@ -468,6 +468,7 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
         isBookmarked: isWebPage && omnibox.isBookmarked(url),
         isWebPage: isWebPage,
         isAddonPage: isWebPage && isAddonPage(url),
+        isDesktopSite: tab.isDesktopSite,
       ),
     );
     // The tab may have closed while the menu was up.
@@ -515,6 +516,8 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
         await shareText(context, url, subject: tab.titleNotifier.value);
       case OverflowAction.findInPage:
         FindInPage.instance.open(widget.viewId);
+      case OverflowAction.desktopSite:
+        tab.setDesktopSite(!tab.isDesktopSite);
       case OverflowAction.copy:
         tab.copySelection();
       case OverflowAction.paste:

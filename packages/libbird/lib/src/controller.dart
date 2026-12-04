@@ -909,6 +909,19 @@ class LadybirdController {
     _bindings.set_zoom(_viewId, ratio);
   }
 
+  bool _isDesktopSite = false;
+
+  /// Whether this tab asks for pages as a desktop browser gets them.
+  bool get isDesktopSite => _isDesktopSite;
+
+  /// Changes [isDesktopSite], and reloads the page.
+  void setDesktopSite(bool value) {
+    if (_isDesktopSite == value) return;
+    _isDesktopSite = value;
+    _bindings.set_desktop_site(_viewId, value);
+    _refreshNavigationState();
+  }
+
   Brightness? _lastBrightness;
 
   // Mirrors the host's light/dark theme into the page so

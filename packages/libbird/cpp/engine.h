@@ -106,6 +106,10 @@ LADYBIRD_API void set_zoom(int view_id, double zoom);
 // Web::CSS::PreferredColorScheme).
 LADYBIRD_API void set_preferred_color_scheme(int view_id, int color_scheme);
 
+// Asks for pages as a desktop browser gets them: its user agent, and a layout
+// at least 980 CSS pixels wide. Reloads the page.
+LADYBIRD_API void set_desktop_site(int view_id, bool desktop_site);
+
 LADYBIRD_API void set_display_metadata(int view_id, bool has_display_id,
                                        uint64_t display_id,
                                        double refresh_rate,
