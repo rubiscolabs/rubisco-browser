@@ -38,9 +38,10 @@ env:
 
 jobs:
   app:
-    # Ladybird needs Qt 6.10 or newer to configure, which 26.04 is the first
-    # Ubuntu to have. It also sets the oldest system the app runs on.
-    runs-on: ubuntu-26.04
+    # This sets the oldest system the app runs on: one with its glibc (2.39) or
+    # newer. 24.04 is the oldest Ladybird builds for. It has no Qt new enough, so
+    # Ladybird builds that itself (see libbird's cpp/CMakeLists.txt).
+    runs-on: ubuntu-24.04
     timeout-minutes: 360
     permissions:
       contents: write # needed to attach the app to a release on tag builds
@@ -66,16 +67,27 @@ jobs:
       # through VA-API is built with: both are required on Linux.
       - name: Install build dependencies
         run: |
+          # Ubuntu 24.04 has no Clang 22 of its own.
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /usr/share/keyrings/llvm-snapshot.asc >/dev/null
+          echo "deb [signed-by=/usr/share/keyrings/llvm-snapshot.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update
+          # CMake is the runner's, which is newer than the one in apt.
           sudo apt-get install -y --no-install-recommends \
             autoconf autoconf-archive automake build-essential ccache clang-22 \
-            cmake curl dpkg-dev file fonts-liberation2 git glslang-tools \
+            curl dpkg-dev file fonts-liberation2 git glslang-tools \
             libclang-rt-22-dev libdrm-dev libegl1-mesa-dev libgl1-mesa-dev \
-            libncurses-dev libpipewire-0.3-dev libpulse-dev libstdc++-16-dev \
+            libncurses-dev libpipewire-0.3-dev libpulse-dev libstdc++-14-dev \
             libtool libva-dev libwayland-dev \
             libxcb-icccm4-dev lld-22 llvm-22 nasm ninja-build patchelf pkg-config \
-            python3 python3-venv qt6-base-dev qt6-positioning-dev \
-            qt6-tools-dev-tools tar unzip xz-utils zip \
+            python3 python3-venv tar unzip xz-utils zip \
+            libatspi2.0-dev libegl-dev libglu1-mesa-dev libudev-dev \
+            libvulkan-dev libx11-xcb-dev libxcb-cursor-dev libxcb-image0-dev \
+            libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev \
+            libxcb-shape0-dev libxcb-sync-dev libxcb-util-dev \
+            libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev libxi-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxrender-dev wayland-protocols \
             libepoxy-dev libgtk-3-dev liblzma-dev \
             libwayland-dev wayland-protocols
           # Flutter compiles Linux apps, and so libbird, with whatever `clang` is.
@@ -123,8 +135,8 @@ jobs:
             .ccache
             ${{ env.LADYBIRD_DIR }}/Build/caches
             ~/.cargo/registry
-          key: native-linux-${{ github.run_id }}
-          restore-keys: native-linux-
+          key: native-linux2404-${{ github.run_id }}
+          restore-keys: native-linux2404-
 
       - name: Bootstrap vcpkg
         working-directory: ${{ env.LADYBIRD_DIR }}
@@ -160,6 +172,7 @@ jobs:
           set -euo pipefail
           BUNDLE="build/linux/x64/$BUILD_MODE/bundle"
           bash packages/libbird/tool/libbird_native.sh relocate-linux "$BUNDLE"
+          bash packages/libbird/tool/libbird_native.sh check-linux-baseline "$BUNDLE"
           if env -u LD_LIBRARY_PATH ldd "$BUNDLE/rubisco_browser" | grep 'not found'; then
             exit 1
           fi

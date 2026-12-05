@@ -86,6 +86,8 @@ endif()
 # and ours needs a libncurses that not every system has. Filtered here so that it
 # is left out of a prebuilt copy that holds it as well.
 list(FILTER LADYBIRD_LIBS EXCLUDE REGEX "libedit\\.so")
+# Qt, where Ladybird built it, is only for Ladybird's own browser.
+list(FILTER LADYBIRD_LIBS EXCLUDE REGEX "/libQt6[^/]*$")
 
 install(PROGRAMS ${LADYBIRD_LIBEXEC} DESTINATION "libexec" COMPONENT Runtime)
 install(DIRECTORY "${LADYBIRD_SHARE_DIR}" DESTINATION "." COMPONENT Runtime)

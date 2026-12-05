@@ -7,7 +7,7 @@ A Flutter-based browser, built on Ladybird
 ## Try it out
 You can currently try in on Android and macOS. Linux support will come soon, and Windows will come later. iOS support *may* arrive for EU users sometime later.
 
-Downloads for Android, macOS (Apple Silicon), Windows and Linux are on the [latest release](https://github.com/rubiscolabs/rubisco-browser/releases/latest). The macOS app is not notarized, so the first time you open it you need to allow it in System Settings > Privacy & Security.
+Downloads for Android, macOS (Apple Silicon), Windows and Linux are on the [latest release](https://github.com/rubiscolabs/rubisco-browser/releases/latest). The Linux app needs glibc 2.39 or newer (Ubuntu 24.04 and later). The macOS app is not notarized, so the first time you open it you need to allow it in System Settings > Privacy & Security.
 
 **Security Note**: Ladybird was built with good security as a base, however, browsers are complex, so there is a very high chance security issues exist that have not been discovered. Use at your own risk, and don't be reckless. 
 

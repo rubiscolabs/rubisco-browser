@@ -84,6 +84,20 @@ else()
         list(APPEND _ladybird_build_env "VCPKG_MAX_CONCURRENCY=1")
     endif()
 
+    # Ladybird configures its own Qt browser along with everything else, which
+    # takes Qt 6.10 or newer. Where the system has none, as on Ubuntu 24.04,
+    # Ladybird builds Qt itself. ladybird.py takes no CMake options, so the
+    # choice goes in the cache of a build directory not configured yet.
+    if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT EXISTS "${LADYBIRD_OUT_DIR}/CMakeCache.txt")
+        execute_process(
+            COMMAND pkg-config --atleast-version=6.10 Qt6Core
+            RESULT_VARIABLE LIBBIRD_SYSTEM_QT_RESULT
+        )
+        if (NOT LIBBIRD_SYSTEM_QT_RESULT EQUAL 0)
+            file(WRITE "${LADYBIRD_OUT_DIR}/CMakeCache.txt" "LADYBIRD_BUILD_QT:BOOL=ON\n")
+        endif()
+    endif()
+
     # Xcode, which runs this on macOS, sets BUILD_ROOT to its own products
     # directory. Some of Ladybird's dependencies build with make, and libvpx's
     # takes a BUILD_ROOT that is set for the directory it builds in (it defaults

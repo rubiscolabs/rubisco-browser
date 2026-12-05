@@ -16,6 +16,10 @@
 #   libbird_native.sh relocate-linux <root>     make the Linux libraries and
 #                                               helpers under <root> find each
 #                                               other wherever <root> is
+#   libbird_native.sh check-linux-baseline <root>
+#                                               fail if anything under <root>
+#                                               needs a newer glibc than the
+#                                               oldest system released for
 #
 # Platforms: macos-arm64, ios-arm64, android-arm64-v8a, linux-x64, windows-x64.
 #
@@ -417,6 +421,36 @@ relocate_linux() {
   log "relocated ${#patched[@]} files under ${root}"
 }
 
+# What a release has to run on: Ubuntu 24.04 and newer.
+LINUX_GLIBC_BASELINE=2.39
+
+# Fails if a program or library under <root> needs a newer glibc than that, which
+# it does when built on a newer system.
+check_linux_baseline() {
+  local root="$1"
+  [[ -d "${root}" ]] || die "${root} is not a directory"
+  command -v objdump >/dev/null 2>&1 || die "checking the glibc baseline needs objdump"
+
+  local file needs checked=0 too_new=0
+  while IFS= read -r -d '' file; do
+    [[ "$(head -c 4 "${file}" | tail -c 3)" == ELF ]] || continue
+    checked=$((checked + 1))
+    # The newest version among the symbols it takes from elsewhere.
+    needs="$(objdump -T "${file}" 2>/dev/null |
+      awk '/\*UND\*/ && match($0, /GLIBC_[0-9.]+/) { print substr($0, RSTART + 6, RLENGTH - 6) }' |
+      sort -V | tail -n 1)"
+    [[ -n "${needs}" ]] || continue
+    if [[ "$(printf '%s\n' "${needs}" "${LINUX_GLIBC_BASELINE}" | sort -V | tail -n 1)" != "${LINUX_GLIBC_BASELINE}" ]]; then
+      log "${file} needs glibc ${needs}"
+      too_new=1
+    fi
+  done < <(find "${root}" -type f -print0)
+
+  ((checked > 0)) || die "found no programs or libraries under ${root}"
+  ((too_new == 0)) || die "releases have to run with glibc ${LINUX_GLIBC_BASELINE} (listed above is what does not)"
+  log "${checked} files under ${root} run with glibc ${LINUX_GLIBC_BASELINE}"
+}
+
 # <ios_dir> is packages/libbird/ios, where tool/build_ios.sh leaves the framework.
 package_ios_stage() {
   local ios_dir="$1" stage="$2"
@@ -451,6 +485,8 @@ package_linux_stage() {
         # Only Ladybird's command-line `js` uses it. Mesa may too, of the
         # system's, and ours needs a libncurses that not every system has.
         libedit.so*) continue ;;
+        # Qt, where Ladybird built it, is only for Ladybird's own browser.
+        libQt6*) continue ;;
       esac
       cp -P "${library}" "${stage}/lib/"
     done
@@ -460,6 +496,7 @@ package_linux_stage() {
   cp -R "${release}/share" "${stage}/share"
 
   relocate_linux "${stage}"
+  check_linux_baseline "${stage}"
 }
 
 # <build_dir> is where cpp/CMakeLists.txt was built, which holds the engine and
@@ -560,6 +597,10 @@ main() {
     relocate-linux)
       [[ -n "${1:-}" ]] || die "relocate-linux needs a directory"
       relocate_linux "$1"
+      ;;
+    check-linux-baseline)
+      [[ -n "${1:-}" ]] || die "check-linux-baseline needs a directory"
+      check_linux_baseline "$1"
       ;;
     -h | --help | help | "") usage ;;
     *)

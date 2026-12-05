@@ -22,8 +22,9 @@ Android (arm64) and Linux (x64) a prebuilt copy of the native code can be used i
 needs no Rust, Ladybird checkout, or toolchain for Ladybird. (A Linux app still needs what any Flutter
 Linux app does, as the plugin is compiled with it.)
 
-The Linux copy is built on Ubuntu 26.04, so it needs a system at least as new: an older glibc cannot
-load it.
+The Linux copy is built on Ubuntu 24.04, so it needs a system at least as new (glibc 2.39): an older
+glibc cannot load it. Compiling where there is no Qt 6.10 or newer, as there, also has Ladybird build
+Qt, which takes longer and needs the X11 and Wayland development packages that CI installs.
 
 By default a build uses the copy CI made, and compiles only when there is none, saying so in a
 warning. `LIBBIRD_NATIVE_MODE` chooses otherwise:
