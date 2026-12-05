@@ -165,7 +165,7 @@ jobs:
           # The build succeeds without these, with an app that cannot show a page.
           for file in \
             MacOS/ladybird-render MacOS/ladybird-net \
-            Resources/libengine.dylib Resources/ladybird_libs Resources/icu; do
+            Resources/libengine.dylib Resources/ladybird_libs/libicudata.dylib; do
             test -e "$APP/Contents/$file" \
               || { echo "::error::the app is missing Contents/$file"; exit 1; }
           done
