@@ -2440,7 +2440,7 @@ public:
         auto *windows_backend =
             static_cast<WindowsViewBackend *>(m_backend.get());
         if (windows_backend->on_d3d_frame_ready(
-                to_handle(d3d->file.fd()), d3d->size.width(),
+                d3d->shared_handle.native(), d3d->size.width(),
                 d3d->size.height(),
                 reinterpret_cast<uint64_t>(shared_image_buffer)))
           return;
