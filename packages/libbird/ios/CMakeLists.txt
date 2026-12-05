@@ -76,6 +76,14 @@ set(libbird_include_directories
 
 # Each helper's main.cpp, compiled as its executable would be, with its entry
 # point under a name of its own.
+#
+# What its executable links is linked here by name. A package's targets are only
+# seen where the package was looked for and below, so those the executables name
+# are looked for again here. OpenSSL, which is also one, is further down.
+# RequestServer's:
+find_package(CURL REQUIRED)
+find_package(mimalloc CONFIG REQUIRED)
+
 set(libbird_helper_mains)
 function(libbird_add_helper_main short_name service)
     set(target "libbird_main_${short_name}")
