@@ -228,16 +228,17 @@ jobs:
             native-macos-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
             native-macos-
 
-      # The same build the pod's "Build Ladybird Engine" script phase runs:
-      # cpp/CMakeLists.txt drives Ladybird's own build, links the engine, and
-      # gathers everything into cpp/build/LadybirdBundle.
-      - name: Build the engine and Ladybird
-        working-directory: packages/libbird/cpp
-        run: |
-          mkdir -p build
-          cd build
-          cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64 ..
-          make -j"$(sysctl -n hw.ncpu)"
+      # The same build the pod's "Build Ladybird Engine" script phase runs, in
+      # two steps: configuring cpp/CMakeLists.txt drives Ladybird's own build,
+      # and building then links the engine and gathers everything into
+      # cpp/build/LadybirdBundle.
+      - name: Build Ladybird
+        run: >-
+          cmake -S packages/libbird/cpp -B packages/libbird/cpp/build
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+
+      - name: Build the engine
+        run: cmake --build packages/libbird/cpp/build -j "$(sysctl -n hw.ncpu)"
 
       # Save even if the build failed so a retry resumes from the caches.
       - name: Look for a newer run's cache
@@ -545,7 +546,7 @@ jobs:
       # The native code is built by libbird's Gradle module, as part of an app. A
       # release APK is the app, and where the stripped libraries to package are.
       - name: Build APK
-        run: flutter build apk --release --verbose
+        run: bash .github/scripts/follow-android-native-build.sh flutter build apk --release --verbose
         env:
           GRADLE_OPTS: -Xmx4g
 
@@ -695,14 +696,17 @@ jobs:
         working-directory: ${{ env.LADYBIRD_DIR }}
         run: ./Meta/ladybird.py vcpkg --preset Release
 
-      # What the Linux plugin's add_subdirectory(../cpp) does in an app build:
-      # cpp/CMakeLists.txt drives Ladybird's own build and links the engine.
-      - name: Build the engine and Ladybird
-        run: |
-          cmake -S packages/libbird/cpp -B packages/libbird/cpp/build -G Ninja \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
-          cmake --build packages/libbird/cpp/build
+      # What the Linux plugin's add_subdirectory(../cpp) does in an app build,
+      # in two steps: configuring cpp/CMakeLists.txt drives Ladybird's own
+      # build, and building then links the engine.
+      - name: Build Ladybird
+        run: >-
+          cmake -S packages/libbird/cpp -B packages/libbird/cpp/build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+
+      - name: Build the engine
+        run: cmake --build packages/libbird/cpp/build
 
       - name: Look for a newer run's cache
         if: always()

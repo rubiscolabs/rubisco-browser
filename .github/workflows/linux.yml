@@ -142,11 +142,27 @@ jobs:
         working-directory: ${{ env.LADYBIRD_DIR }}
         run: ./Meta/ladybird.py vcpkg --preset Release
 
+      - name: Look for a prebuilt copy
+        id: native
+        run: |
+          mode=$(bash packages/libbird/tool/libbird_native.sh mode linux-x64)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      # On its own, so that its output shows as it goes: configuring the engine
+      # is what builds Ladybird, and the app build then finds it built.
+      - name: Build Ladybird
+        if: steps.native.outputs.mode != 'prebuilt'
+        run: >-
+          cmake -S packages/libbird/cpp -B packages/libbird/cpp/build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+
       - name: Flutter pub get
         run: flutter pub get
 
       # CMake drives the native build: configuring the ladybird plugin builds
-      # Ladybird, and the engine builds along with the app.
+      # Ladybird, unless the step above did, and the engine builds along with
+      # the app.
       - name: Build Linux app
         run: flutter build linux --${{ env.BUILD_MODE }} --verbose ${{ steps.version.outputs.args }}
 

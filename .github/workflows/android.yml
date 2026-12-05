@@ -175,7 +175,7 @@ jobs:
         run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --${{ env.BUILD_MODE }} --verbose ${{ steps.version.outputs.args }}
+        run: bash .github/scripts/follow-android-native-build.sh flutter build apk --${{ env.BUILD_MODE }} --verbose ${{ steps.version.outputs.args }}
         env:
           GRADLE_OPTS: -Xmx4g
 

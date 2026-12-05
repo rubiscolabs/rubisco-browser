@@ -124,6 +124,20 @@ jobs:
           key: native-macos-${{ github.run_id }}
           restore-keys: native-macos-
 
+      - name: Look for a prebuilt copy
+        id: native
+        run: |
+          mode=$(bash packages/libbird/tool/libbird_native.sh mode macos-arm64)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      # On its own, so that its output shows as it goes: configuring the engine
+      # is what builds Ladybird, and the app build then finds it built.
+      - name: Build Ladybird
+        if: steps.native.outputs.mode != 'prebuilt'
+        run: >-
+          cmake -S packages/libbird/cpp -B packages/libbird/cpp/build
+          -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=arm64
+
       - name: Flutter pub get
         run: flutter pub get
 

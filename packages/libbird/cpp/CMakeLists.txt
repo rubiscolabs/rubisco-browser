@@ -86,16 +86,16 @@ elseif (APPLE)
     # takes a BUILD_ROOT that is set for the directory it builds in (it defaults
     # to "."), so it looks there for the headers it generates and fails with
     # "'vpx_config.h' file not found". Builds outside Xcode never see it.
+    #
+    # The output is not captured, so that it shows as the build goes.
     execute_process(
         COMMAND ${CMAKE_COMMAND} -E env --unset=BUILD_ROOT ${_ladybird_build_env} python3 "Meta/ladybird.py" build
         WORKING_DIRECTORY "${LADYBIRD_DIR}"
         RESULT_VARIABLE LADYBIRD_BUILD_RESULT
-        OUTPUT_VARIABLE LADYBIRD_BUILD_STDOUT
-        ERROR_VARIABLE LADYBIRD_BUILD_STDERR
     )
 
     if (NOT LADYBIRD_BUILD_RESULT EQUAL 0)
-        message(FATAL_ERROR "Failed to build Ladybird.\n${LADYBIRD_BUILD_STDOUT}\n${LADYBIRD_BUILD_STDERR}")
+        message(FATAL_ERROR "Failed to build Ladybird.")
     endif()
 else()
     # Linux is built as Ladybird builds its downloads (.github/actions/build):
@@ -115,11 +115,9 @@ else()
             COMMAND ${_ladybird_build_env} ${ARGN}
             WORKING_DIRECTORY "${_ladybird_source_dir}"
             RESULT_VARIABLE result
-            OUTPUT_VARIABLE output
-            ERROR_VARIABLE error
         )
         if (NOT result EQUAL 0)
-            message(FATAL_ERROR "Failed to build Ladybird.\n${output}\n${error}")
+            message(FATAL_ERROR "Failed to build Ladybird.")
         endif()
     endfunction()
 
