@@ -131,9 +131,20 @@ Pod::Spec.new do |s|
 
         APP_BUILD_DIR=$(dirname "${BUILT_PRODUCTS_DIR}")
         APP_NAME_FILE="${PODS_ROOT}/../Flutter/ephemeral/.app_filename"
+        APP_INFO="${PODS_ROOT}/../Runner/Configs/AppInfo.xcconfig"
+
+        # The file is written by the app's own target, which is built after this
+        # pod, so a clean build does not have it yet. The name is then read from
+        # where the app's project sets it.
+        PRODUCT=""
+        if [ -f "$APP_INFO" ]; then
+          PRODUCT=$(sed -n 's/^PRODUCT_NAME *= *//p' "$APP_INFO")
+        fi
 
         if [ -f "$APP_NAME_FILE" ]; then
           APP_NAME=$(cat "$APP_NAME_FILE")
+        elif [ -n "$PRODUCT" ]; then
+          APP_NAME="${PRODUCT}.app"
         else
           EXISTING_APP=$(ls -1d "${APP_BUILD_DIR}"/*.app 2>/dev/null | head -n 1)
           if [ -n "$EXISTING_APP" ]; then

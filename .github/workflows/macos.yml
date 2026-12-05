@@ -1,157 +1,192 @@
-# name: macOS App
+name: macOS App
 
-# on:
-#   push:
-#     branches: [main]
-#     tags: ['v*']
-#   pull_request:
-#   workflow_dispatch:
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      build_mode:
+        description: Flutter build mode
+        type: choice
+        options: [release, debug]
+        default: release
 
-# concurrency:
-#   group: ${{ github.workflow }}-${{ github.ref }}
-#   cancel-in-progress: true
+# The newest two runs on a branch are left going, and a third cancels the one
+# before those. Odd and even run numbers are separate groups, which is checked
+# by the last digit as expressions have no arithmetic.
+concurrency:
+  group: >-
+    ${{ github.workflow }}-${{ github.ref }}-${{
+    endsWith(github.run_number, '0') || endsWith(github.run_number, '2') ||
+    endsWith(github.run_number, '4') || endsWith(github.run_number, '6') ||
+    endsWith(github.run_number, '8') }}
+  cancel-in-progress: true
 
-# permissions:
-#   contents: read
+permissions:
+  contents: read
 
-# env:
-#   CCACHE_DIR: ${{ github.workspace }}/.ccache
-#   CCACHE_MAXSIZE: 3G
-#   SCCACHE_DIR: ${{ github.workspace }}/.sccache
-#   SCCACHE_CACHE_SIZE: 2G
-#   SCCACHE_IDLE_TIMEOUT: '0'
-#   HOMEBREW_NO_AUTO_UPDATE: '1'
-#   HOMEBREW_NO_INSTALL_CLEANUP: '1'
-#   LADYBIRD_DIR: packages/libbird/third_party/ladybird
+env:
+  LADYBIRD_DIR: packages/libbird/third_party/ladybird
+  # The app has to run on Macs other than the runner. Without this Ladybird
+  # builds for whatever CPU it is run on (-march=native, -Ctarget-cpu=native).
+  LADYBIRD_BASELINE_CPU_TARGET: 'ON'
+  # A prebuilt copy of the native code is used where CI made one for this source;
+  # otherwise the pod's build script compiles Ladybird and the engine here.
+  LIBBIRD_NATIVE_MODE: auto
+  CCACHE_DIR: ${{ github.workspace }}/.ccache
+  CCACHE_MAXSIZE: 3G
+  SCCACHE_DIR: ${{ github.workspace }}/.sccache
+  SCCACHE_CACHE_SIZE: 2G
+  SCCACHE_IDLE_TIMEOUT: '0'
+  HOMEBREW_NO_AUTO_UPDATE: '1'
+  HOMEBREW_NO_INSTALL_CLEANUP: '1'
+  BUILD_MODE: ${{ inputs.build_mode || 'release' }}
 
-# jobs:
-#   app:
-#     # Apple Silicon: libbird only builds arm64 (see ladybird.podspec).
-#     runs-on: macos-26
-#     timeout-minutes: 360
-#     permissions:
-#       contents: write # needed to attach the app to a release on tag builds
+jobs:
+  app:
+    # Apple Silicon: libbird only builds arm64 (see ladybird.podspec).
+    runs-on: macos-26
+    timeout-minutes: 360
+    permissions:
+      contents: write # needed to attach the app to a release on tag builds
 
-#     steps:
-#       - uses: actions/checkout@v7.0.1
+    steps:
+      - uses: actions/checkout@v7.0.1
 
-#       # Ladybird needs a recent Xcode (its own CI selects the latest). The
-#       # README notes Xcode betas have bugs in release mode, so stay on stable.
-#       - uses: maxim-lobanov/setup-xcode@v1
-#         with:
-#           xcode-version: latest-stable
+      # Here, so that a tag that cannot be released fails before the long build.
+      - uses: ./.github/actions/release-version
+        id: version
 
-#       - name: Install build dependencies
-#         run: |
-#           df -h /
-#           brew install \
-#             autoconf autoconf-archive automake bash ccache cmake coreutils \
-#             libtool llvm@22 nasm ninja pkg-config sccache unzip
+      # Ladybird needs a recent Xcode. Xcode betas have bugs in release mode, so
+      # stay on stable.
+      - uses: maxim-lobanov/setup-xcode@v1
+        with:
+          xcode-version: latest-stable
 
-#       - uses: actions/setup-python@v7
-#         with:
-#           python-version: '3.12'
+      - name: Install build dependencies
+        run: |
+          df -h /
+          brew install \
+            autoconf autoconf-archive automake bash ccache cmake coreutils \
+            libtool llvm@22 nasm ninja pkg-config sccache unzip
 
-#       - uses: subosito/flutter-action@v2
-#         with:
-#           # 3.50 matches the Android workflow, which needs it for AGP 9's new DSL.
-#           flutter-version: 3.50.0
-#           channel: stable
-#           cache: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
 
-#       # The engine build clones the pinned Ladybird checkout on demand. Do it
-#       # up front so the Rust toolchain can be prepared from it and so caches
-#       # can be keyed on its revision.
-#       - name: Fetch Ladybird source
-#         run: bash packages/libbird/tool/ensure_ladybird_source.sh
+      # The browser's windows use Flutter's windowing API, which only the master
+      # channel has, and the macOS app does not start without it. The API is
+      # experimental and changes, so the revision is pinned.
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: 30cbabb0a6b2f5e0971dece604ab1deda5a6e4ff
+          channel: master
+          cache: true
 
-#       - name: Install Rust toolchain pinned by Ladybird
-#         working-directory: ${{ env.LADYBIRD_DIR }}
-#         run: |
-#           CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
-#           rustup toolchain install "$CHANNEL" --profile minimal
-#           rustup default "$CHANNEL"
-#           cargo --version
+      # Done up front so that the Rust toolchain can be prepared from it, and
+      # before restoring caches: one goes inside the checkout, which can only be
+      # cloned into while it is empty.
+      - name: Fetch Ladybird source
+        run: bash packages/libbird/tool/ensure_ladybird_source.sh
 
-#       # Ladybird's setup action installs this for every non-Linux build.
-#       - name: Install wasm-tools
-#         run: |
-#           VERSION=1.243.0
-#           NAME="wasm-tools-${VERSION}-aarch64-macos"
-#           curl --fail --location --retry 3 --output wasm-tools.tar.gz \
-#             "https://github.com/bytecodealliance/wasm-tools/releases/download/v${VERSION}/${NAME}.tar.gz"
-#           tar -xzf wasm-tools.tar.gz
-#           echo "$GITHUB_WORKSPACE/$NAME" >> "$GITHUB_PATH"
-#           rm wasm-tools.tar.gz
+      - name: Install Rust toolchain pinned by Ladybird
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: |
+          CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup default "$CHANNEL"
+          cargo --version
 
-#       - name: Restore caches
-#         uses: actions/cache/restore@v6
-#         id: cache
-#         with:
-#           path: |
-#             .ccache
-#             .sccache
-#             ${{ env.LADYBIRD_DIR }}/Build/caches
-#             ~/.cargo/registry
-#           key: macos-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
-#           restore-keys: |
-#             macos-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
-#             macos-
+      # Ladybird's setup action installs this for every non-Linux build.
+      - name: Install wasm-tools
+        run: |
+          VERSION=1.243.0
+          NAME="wasm-tools-${VERSION}-aarch64-macos"
+          curl --fail --location --retry 3 --output wasm-tools.tar.gz \
+            "https://github.com/bytecodealliance/wasm-tools/releases/download/v${VERSION}/${NAME}.tar.gz"
+          tar -xzf wasm-tools.tar.gz
+          echo "$GITHUB_WORKSPACE/$NAME" >> "$GITHUB_PATH"
+          rm wasm-tools.tar.gz
 
-#       - name: Flutter pub get
-#         run: flutter pub get
+      # The Native artifacts workflow builds the same Ladybird the same way, and
+      # only it saves caches: a second set from here would not fit beside its
+      # own in the 10 GB a repository has.
+      - name: Restore caches
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            .ccache
+            .sccache
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: native-macos-${{ github.run_id }}
+          restore-keys: native-macos-
 
-#       # CocoaPods drives this: the ladybird pod's "Build Ladybird Engine"
-#       # script phase runs cmake + Meta/ladybird.py build, then the "Deploy"
-#       # phase copies the engine, helper processes and resources into the .app.
-#       - name: Build macOS app
-#         run: flutter build macos --release --verbose
+      - name: Flutter pub get
+        run: flutter pub get
 
-#       # Save even if the build failed so a retry resumes from the caches.
-#       - name: Save caches
-#         if: always() && steps.cache.outputs.cache-hit != 'true'
-#         uses: actions/cache/save@v6
-#         with:
-#           path: |
-#             .ccache
-#             .sccache
-#             ${{ env.LADYBIRD_DIR }}/Build/caches
-#             ~/.cargo/registry
-#           key: macos-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-${{ github.run_id }}
+      # CocoaPods drives the native build: the ladybird pod's script phases
+      # download or compile the engine, then copy it, the helper processes and
+      # their resources into the app.
+      - name: Build macOS app
+        run: flutter build macos --${{ env.BUILD_MODE }} --verbose ${{ steps.version.outputs.args }}
 
-#       # vcpkg/autoconf logs only exist on the runner's disk, so keep them on failure.
-#       - name: Upload native build logs
-#         if: failure()
-#         uses: actions/upload-artifact@v4
-#         with:
-#           name: native-build-logs-macos
-#           path: |
-#             ${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/*.log
-#             !${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/patch-*.log
-#           if-no-files-found: warn
-#           retention-days: 7
+      # vcpkg/autoconf logs only exist on the runner's disk, so keep them on failure.
+      - name: Upload native build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-logs-macos
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/*.log
+            !${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/patch-*.log
+            ${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/*.log
+            !${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/patch-*.log
+          if-no-files-found: warn
+          retention-days: 7
 
-#       # `ditto` keeps symlinks, resource forks and code signatures intact,
-#       # which a plain `zip` does not for an .app bundle.
-#       - name: Package app
-#         run: |
-#           APP=$(ls -d build/macos/Build/Products/Release/*.app | head -n 1)
-#           echo "Packaging $APP"
-#           codesign --verify --deep --verbose=2 "$APP" || true
-#           mkdir -p dist
-#           ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/rubisco-browser-macos-arm64.zip"
-#           ls -lh dist
+      # There is no Developer ID here, so the app is signed ad hoc: it is not
+      # notarized, and macOS asks before opening a downloaded copy. The whole app
+      # is signed again, as files copied in by the build can leave the seal that
+      # Xcode made broken, and with the app's own entitlements, without the one
+      # for debugging that Xcode adds.
+      #
+      # `ditto` keeps symlinks and signatures, which a plain `zip` does not.
+      - name: Package app
+        run: |
+          set -euo pipefail
+          case "$BUILD_MODE" in
+            debug) CONFIGURATION=Debug ENTITLEMENTS=macos/Runner/DebugProfile.entitlements ;;
+            *) CONFIGURATION=Release ENTITLEMENTS=macos/Runner/Release.entitlements ;;
+          esac
+          APP="build/macos/Build/Products/$CONFIGURATION/Rubisco Browser.app"
+          # The build succeeds without these, with an app that cannot show a page.
+          for file in \
+            MacOS/ladybird-render MacOS/ladybird-net \
+            Resources/libengine.dylib Resources/ladybird_libs Resources/icu; do
+            test -e "$APP/Contents/$file" \
+              || { echo "::error::the app is missing Contents/$file"; exit 1; }
+          done
+          codesign --force --deep --sign - "$APP"
+          codesign --force --sign - --entitlements "$ENTITLEMENTS" "$APP"
+          codesign --verify --deep --strict --verbose=2 "$APP"
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent "$APP" "dist/rubisco-browser-macos-arm64.zip"
+          ls -lh dist
 
-#       - uses: actions/upload-artifact@v7
-#         with:
-#           path: dist/rubisco-browser-macos-arm64.zip
-#           archive: false
-#           if-no-files-found: error
+      # Uploaded as it is: an artifact is otherwise zipped around the file.
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/rubisco-browser-macos-arm64.zip
+          archive: false
+          if-no-files-found: error
 
-#       - name: Publish GitHub release
-#         if: startsWith(github.ref, 'refs/tags/v')
-#         uses: softprops/action-gh-release@v2
-#         with:
-#           files: dist/rubisco-browser-macos-arm64.zip
-#         env:
-#           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/rubisco-browser-macos-arm64.zip
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

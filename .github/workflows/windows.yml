@@ -157,10 +157,18 @@ jobs:
       - name: Flutter pub get
         run: flutter pub get
 
+      # Asked as the plugin's CMake file asks it, as `auto` only says that it is
+      # still to be decided.
+      - name: Look for a prebuilt copy
+        id: native
+        run: |
+          mode=$(bash packages/libbird/tool/libbird_native.sh mode windows-x64)
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
       # Only when there is no prebuilt copy: the plugin's CMake file wants a
       # Ladybird that is built.
       - name: Build Ladybird
-        if: env.LIBBIRD_NATIVE_MODE != 'prebuilt'
+        if: steps.native.outputs.mode != 'prebuilt'
         working-directory: ${{ env.LADYBIRD_DIR }}
         run: py Meta/ladybird.py build
 
@@ -168,7 +176,7 @@ jobs:
       # app is built against what they installed. Kept after a failure, for the
       # logs.
       - name: Remove dependency build trees
-        if: env.LIBBIRD_NATIVE_MODE != 'prebuilt'
+        if: steps.native.outputs.mode != 'prebuilt'
         working-directory: ${{ env.LADYBIRD_DIR }}
         run: |
           df -h /c
