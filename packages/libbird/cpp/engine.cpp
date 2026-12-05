@@ -2194,7 +2194,7 @@ public:
   // Picture-in-Picture window shows.
   void prepare_for_picture_in_picture(WebView::CanonicalTraversable &traversable,
                                       Gfx::IntSize size) {
-    initialize_tab(Web::HTML::VisibilityState::Visible, traversable);
+    MUST(initialize_tab(Web::HTML::VisibilityState::Visible, traversable));
     attach_signals();
     m_viewport_width = size.width();
     m_viewport_height = size.height();
@@ -2270,8 +2270,9 @@ public:
     m_maximum_frames_per_second = sanitized_maximum_frames_per_second;
 
     if (has_traversable())
-      ViewImplementation::set_display_metadata(m_display_id,
-                                               m_maximum_frames_per_second, false);
+      // The frames shown through Flutter have no headroom above SDR white.
+      ViewImplementation::set_display_metadata(
+          m_display_id, m_maximum_frames_per_second, {});
   }
 
   // Whether the view's page is on screen. A hidden page is told it is, and no
@@ -2335,7 +2336,7 @@ public:
   void start_tab() {
     // With no traversable to adopt, initialize_tab() asks the application for a
     // page of its own, which launches WebContent for it (or reuses a spare one).
-    initialize_tab(Web::HTML::VisibilityState::Visible);
+    MUST(initialize_tab(Web::HTML::VisibilityState::Visible));
     attach_signals();
   }
 
@@ -3426,7 +3427,7 @@ String FlutterViewImpl::create_child_web_view_handle(
   new_view_id = -1;
 
   auto created_view = FlutterViewImpl::create(g_next_view_id++).release_value();
-  created_view->initialize_tab(Web::HTML::VisibilityState::Visible, traversable);
+  MUST(created_view->initialize_tab(Web::HTML::VisibilityState::Visible, traversable));
   created_view->attach_signals();
 
   new_view_id = created_view->m_view_id;
