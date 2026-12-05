@@ -71,32 +71,15 @@ elseif (WIN32)
                 "command prompt, or set LIBBIRD_BUILD_LADYBIRD=1 in one.")
         endif()
     endif()
-else()
+elseif (APPLE)
     set(LADYBIRD_OUT_DIR "${LADYBIRD_DIR}/Build/release")
     set(_ladybird_build_env
         "CC=${CMAKE_C_COMPILER}"
         "CXX=${CMAKE_CXX_COMPILER}"
         "PYTHONPATH=${LADYBIRD_DIR}"
+        # I'm pretty sure this is useless
+        "VCPKG_MAX_CONCURRENCY=1"
     )
-
-    # I'm pretty sure this is useless
-    if (APPLE)
-        list(APPEND _ladybird_build_env "VCPKG_MAX_CONCURRENCY=1")
-    endif()
-
-    # Ladybird configures its own Qt browser along with everything else, which
-    # takes Qt 6.10 or newer. Where the system has none, as on Ubuntu 24.04,
-    # Ladybird builds Qt itself. ladybird.py takes no CMake options, so the
-    # choice goes in the cache of a build directory not configured yet.
-    if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT EXISTS "${LADYBIRD_OUT_DIR}/CMakeCache.txt")
-        execute_process(
-            COMMAND pkg-config --atleast-version=6.10 Qt6Core
-            RESULT_VARIABLE LIBBIRD_SYSTEM_QT_RESULT
-        )
-        if (NOT LIBBIRD_SYSTEM_QT_RESULT EQUAL 0)
-            file(WRITE "${LADYBIRD_OUT_DIR}/CMakeCache.txt" "LADYBIRD_BUILD_QT:BOOL=ON\n")
-        endif()
-    endif()
 
     # Xcode, which runs this on macOS, sets BUILD_ROOT to its own products
     # directory. Some of Ladybird's dependencies build with make, and libvpx's
@@ -114,6 +97,57 @@ else()
     if (NOT LADYBIRD_BUILD_RESULT EQUAL 0)
         message(FATAL_ERROR "Failed to build Ladybird.\n${LADYBIRD_BUILD_STDOUT}\n${LADYBIRD_BUILD_STDERR}")
     endif()
+else()
+    # Linux is built as Ladybird builds its downloads (.github/actions/build):
+    # with CMake itself, vcpkg installing the dependencies while it configures.
+    # `ladybird.py build` shares jobs with them in a way that the GNU Make of
+    # Ubuntu 24.04, the oldest system they are built for, stops at.
+    set(LADYBIRD_OUT_DIR "${LADYBIRD_DIR}/Build/release")
+    get_filename_component(_ladybird_source_dir "${LADYBIRD_DIR}" REALPATH)
+    set(_ladybird_build_env
+        ${CMAKE_COMMAND} -E env
+        "CC=${CMAKE_C_COMPILER}"
+        "CXX=${CMAKE_CXX_COMPILER}"
+    )
+
+    function(run_ladybird_step)
+        execute_process(
+            COMMAND ${_ladybird_build_env} ${ARGN}
+            WORKING_DIRECTORY "${_ladybird_source_dir}"
+            RESULT_VARIABLE result
+            OUTPUT_VARIABLE output
+            ERROR_VARIABLE error
+        )
+        if (NOT result EQUAL 0)
+            message(FATAL_ERROR "Failed to build Ladybird.\n${output}\n${error}")
+        endif()
+    endfunction()
+
+    run_ladybird_step(python3 Meta/ladybird.py vcpkg --preset Release)
+
+    if (NOT EXISTS "${LADYBIRD_OUT_DIR}/build.ninja")
+        set(_ladybird_configure_args
+            --preset Release
+            -S "${_ladybird_source_dir}"
+            -B "${_ladybird_source_dir}/Build/release"
+            "-DCMAKE_C_COMPILER=${CMAKE_C_COMPILER}"
+            "-DCMAKE_CXX_COMPILER=${CMAKE_CXX_COMPILER}"
+        )
+        # Ladybird needs Qt 6.10 or newer to configure, although the app uses
+        # none of its Qt interface. Where the system's is older, as on Ubuntu
+        # 24.04, it builds Qt with its other dependencies, as its releases do.
+        find_package(PkgConfig REQUIRED)
+        execute_process(
+            COMMAND ${PKG_CONFIG_EXECUTABLE} --atleast-version=6.10 Qt6Core
+            RESULT_VARIABLE _ladybird_system_qt
+        )
+        if (NOT _ladybird_system_qt EQUAL 0)
+            list(APPEND _ladybird_configure_args -DLADYBIRD_BUILD_QT=ON)
+        endif()
+        run_ladybird_step(${CMAKE_COMMAND} ${_ladybird_configure_args})
+    endif()
+
+    run_ladybird_step(${CMAKE_COMMAND} --build "${_ladybird_source_dir}/Build/release")
 endif()
 
 set(LADYBIRD_USE_VULKAN_DMABUF_IMAGES OFF)
