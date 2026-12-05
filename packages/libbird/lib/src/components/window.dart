@@ -112,6 +112,11 @@ class _LadybirdViewState extends State<LadybirdView>
   Offset _lastPointerPos = Offset.zero;
   VelocityTracker? _panZoomVelocityTracker;
 
+  // Set from a trackpad gesture's first step until its momentum is over, with
+  // where its last step was, in the page's pixels.
+  bool _trackpadScrolling = false;
+  Offset _trackpadScrollPosition = Offset.zero;
+
   // Platform-native scrolling physics trackers
   Simulation? _simulationX;
   Simulation? _simulationY;
@@ -607,6 +612,9 @@ class _LadybirdViewState extends State<LadybirdView>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.controller != widget.controller) {
       _forgetTouches(oldWidget.controller);
+      // Momentum belongs to the page it was started on.
+      _momentumTicker?.stop();
+      _endTrackpadScroll(oldWidget.controller);
       oldWidget.controller.setShownBy(this, false);
       _reportShown();
       _detachControllerListeners(oldWidget.controller);
@@ -840,7 +848,7 @@ class _LadybirdViewState extends State<LadybirdView>
     // A finger put down on a page that is still moving stops it, and does no
     // more than that.
     final stopsPage = _momentumTicker?.isActive ?? false;
-    _momentumTicker?.stop();
+    _stopMomentum();
     _focusNode.requestFocus();
     widget.controller.onTouchResult = _onTouchResult;
     _lastPointerPos = event.localPosition;
@@ -965,10 +973,10 @@ class _LadybirdViewState extends State<LadybirdView>
 
   // `precision` and `phase` say what produced these deltas and where they sit
   // in their gesture; the engine needs both to latch a gesture to a scroller,
-  // to stretch one at its edge, and to know when a stretch springs back. They
-  // are sourced the way Ladybird's Qt frontend sources them from QWheelEvent:
-  // a mouse wheel's notches are discrete and phase-less, a touchpad's pan steps
-  // are precise and belong to the gesture the platform reports.
+  // to stretch one at its edge, and to know when a stretch springs back. A
+  // trackpad's pan steps are ongoing, the momentum that carries them on is
+  // momentum, and [_endTrackpadScroll] ends both. A mouse wheel's notches and
+  // a finger's pan have no phase.
   void _dispatchWheelDelta(
     Offset localPosition,
     double deltaX,
@@ -1035,7 +1043,7 @@ class _LadybirdViewState extends State<LadybirdView>
 
   void _onMomentumTick(Duration elapsed) {
     if (_simulationX == null && _simulationY == null) {
-      _momentumTicker?.stop();
+      _stopMomentum();
       return;
     }
 
@@ -1055,13 +1063,15 @@ class _LadybirdViewState extends State<LadybirdView>
       -deltaX,
       -deltaY,
       precision: LadybirdController.wheelPrecise,
+      // A finger's fling is not part of a gesture the engine was told of.
+      phase: _trackpadScrolling ? LadybirdController.scrollPhaseMomentum : null,
     );
 
     final doneX = _simulationX?.isDone(timeInSeconds) ?? true;
     final doneY = _simulationY?.isDone(timeInSeconds) ?? true;
 
     if (doneX && doneY) {
-      _momentumTicker?.stop();
+      _stopMomentum();
     }
   }
 
@@ -1081,7 +1091,7 @@ class _LadybirdViewState extends State<LadybirdView>
   }
 
   void _onPointerPanZoomStart(PointerPanZoomStartEvent event) {
-    _momentumTicker?.stop();
+    _stopMomentum();
     _lastPointerPos = event.localPosition;
     _panZoomVelocityTracker = VelocityTracker.withKind(
       PointerDeviceKind.trackpad,
@@ -1089,15 +1099,20 @@ class _LadybirdViewState extends State<LadybirdView>
   }
 
   void _onPointerPanZoomUpdate(PointerPanZoomUpdateEvent event) {
-    _momentumTicker?.stop();
+    _stopMomentum();
     _lastPointerPos = event.localPosition;
     _panZoomVelocityTracker?.addPosition(event.timeStamp, event.pan);
 
+    if (event.panDelta == Offset.zero) return;
+    _trackpadScrolling = true;
+    _trackpadScrollPosition =
+        event.localPosition * MediaQuery.devicePixelRatioOf(context);
     _dispatchWheelDelta(
       event.localPosition,
       -event.panDelta.dx,
       -event.panDelta.dy,
       precision: LadybirdController.wheelPrecise,
+      phase: LadybirdController.scrollPhaseOngoing,
     );
   }
 
@@ -1105,13 +1120,6 @@ class _LadybirdViewState extends State<LadybirdView>
     final Offset velocity =
         _panZoomVelocityTracker?.getVelocity().pixelsPerSecond ?? Offset.zero;
     _panZoomVelocityTracker = null;
-
-    _dispatchWheelDelta(
-      _lastPointerPos,
-      0,
-      0,
-      precision: LadybirdController.wheelPrecise,
-    );
 
     _simulationX = _getPlatformSimulation(velocity.dx, Axis.horizontal);
     _simulationY = _getPlatformSimulation(velocity.dy, Axis.vertical);
@@ -1121,19 +1129,47 @@ class _LadybirdViewState extends State<LadybirdView>
     if (_simulationX != null || _simulationY != null) {
       _momentumTicker?.start();
     } else {
-      _momentumTicker?.stop();
+      _endTrackpadScroll(widget.controller);
     }
+  }
+
+  // Stops momentum that is running, which is also the end of its gesture.
+  void _stopMomentum() {
+    if (!(_momentumTicker?.isActive ?? false)) return;
+    _momentumTicker?.stop();
+    _endTrackpadScroll(widget.controller);
+  }
+
+  // Tells the engine that a trackpad gesture is over, momentum included. A
+  // page stretched past its edge springs back on this.
+  void _endTrackpadScroll(LadybirdController controller) {
+    if (!_trackpadScrolling) return;
+    _trackpadScrolling = false;
+    controller.dispatchMouseEvent(
+      type: LadybirdController.mouseWheel,
+      x: _trackpadScrollPosition.dx.toInt(),
+      y: _trackpadScrollPosition.dy.toInt(),
+      button: 0,
+      buttons: 0,
+      modifiers: getModifiersForEvent(
+        HardwareKeyboard.instance.logicalKeysPressed,
+      ),
+      wheelDeltaX: 0,
+      wheelDeltaY: 0,
+      wheelDeltaPrecision: LadybirdController.wheelPrecise,
+      scrollGesturePhase: LadybirdController.scrollPhaseEnded,
+    );
   }
 
   void _onTouchTapDown(TapDownDetails details) {
     _focusNode.requestFocus();
-    _momentumTicker?.stop();
+    _stopMomentum();
     _lastPointerPos = details.localPosition;
   }
 
   void _onTouchTapUp(TapUpDetails details) {
     _focusNode.requestFocus();
-    _momentumTicker?.stop();
+    _stopMomentum();
     _lastPointerPos = details.localPosition;
     // A tap sent as a touch brings the page its click by itself.
     if (!widget.controller.hasTouchInput) {
@@ -1158,7 +1194,7 @@ class _LadybirdViewState extends State<LadybirdView>
   // held on text.
   void _onTouchLongPressStart(LongPressStartDetails details) {
     _focusNode.requestFocus();
-    _momentumTicker?.stop();
+    _stopMomentum();
     _lastPointerPos = details.localPosition;
 
     if (widget.controller.hasTouchInput) {
@@ -1194,12 +1230,12 @@ class _LadybirdViewState extends State<LadybirdView>
 
   void _onTouchPanStart(DragStartDetails details) {
     _focusNode.requestFocus();
-    _momentumTicker?.stop();
+    _stopMomentum();
     _lastPointerPos = details.localPosition;
   }
 
   void _onTouchPanUpdate(DragUpdateDetails details) {
-    _momentumTicker?.stop();
+    _stopMomentum();
     _lastPointerPos = details.localPosition;
 
     if (widget.controller.hasTouchInput) {
@@ -1232,7 +1268,7 @@ class _LadybirdViewState extends State<LadybirdView>
       precision: LadybirdController.wheelPrecise,
     );
 
-    _momentumTicker?.stop();
+    _stopMomentum();
     _simulationX = _getPlatformSimulation(velocity.dx, Axis.horizontal);
     _simulationY = _getPlatformSimulation(velocity.dy, Axis.vertical);
     _lastSimX = 0;
@@ -1241,7 +1277,7 @@ class _LadybirdViewState extends State<LadybirdView>
     if (_simulationX != null || _simulationY != null) {
       _momentumTicker?.start();
     } else {
-      _momentumTicker?.stop();
+      _stopMomentum();
     }
   }
 
@@ -1353,6 +1389,8 @@ class _LadybirdViewState extends State<LadybirdView>
     WidgetsBinding.instance.removeObserver(this);
     _detachControllerListeners(widget.controller);
     _detachTextInputConnection();
+    _momentumTicker?.stop();
+    _endTrackpadScroll(widget.controller);
     _momentumTicker?.dispose();
     _focusNode.dispose();
     LadybirdView.showFrameStatistics.removeListener(_onFrameStatisticsToggled);
