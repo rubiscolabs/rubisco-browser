@@ -4206,6 +4206,38 @@ int create_web_view() {
   return id;
 }
 
+// Ladybird's own "open history entry in new tab" (UI/Qt/BrowserWindow.cpp): a
+// duplicate of the tab, restored at the target entry, so that back and forward
+// work in the new tab as they would have in this one.
+int create_web_view_at_history_delta(int view_id, int delta) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end() || !it->second->has_traversable())
+    return -1;
+  auto &source = *it->second;
+
+  auto history = source.session_history_snapshot();
+  auto index = static_cast<i64>(
+                   source.traversable()
+                       .effective_current_session_history_step_index()) +
+               delta;
+  if (index < 0 || index >= static_cast<i64>(history.used_steps.size()))
+    return -1;
+  history.current_used_step_index = static_cast<size_t>(index);
+
+  int id = create_web_view();
+  if (id < 0)
+    return -1;
+  auto &view = *g_web_views.at(id);
+  view.traversable().clone_session_storage_from(source.traversable());
+  if (auto result = view.restore_session_history_from_snapshot(move(history));
+      result.is_error()) {
+    warnln("create_web_view_at_history_delta: {}", result.error());
+    destroy_web_view(id);
+    return -1;
+  }
+  return id;
+}
+
 void destroy_web_view(int view_id) {
   if (g_active_view_id == view_id)
     g_active_view_id = -1;

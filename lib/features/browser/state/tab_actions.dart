@@ -122,6 +122,19 @@ class BrowserTabActions {
         .openTab(windowId: BrowserWindowScope.of(context), url: url);
   }
 
+  // Opens where Back (-1) or Forward (1) would take [viewId] in a new tab,
+  // leaving that tab where it is.
+  static void openHistoryEntryInNewTab(
+    WidgetRef ref, {
+    required int viewId,
+    required int delta,
+    required bool activate,
+  }) {
+    ref
+        .read(browserShellProvider)
+        .openHistoryEntryInNewTab(viewId, delta, activate: activate);
+  }
+
   static void closeTabImmediately(WidgetRef ref, {required int closeViewId}) {
     ref.read(browserShellProvider).closeTab(closeViewId);
   }

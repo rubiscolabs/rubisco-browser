@@ -171,6 +171,40 @@ class BrowserShell {
     return controller;
   }
 
+  /// Opens the history entry [delta] steps from where [sourceTabId] is in a new
+  /// tab beside it, which takes the rest of that tab's history along.
+  void openHistoryEntryInNewTab(
+    int sourceTabId,
+    int delta, {
+    required bool activate,
+  }) {
+    final source = session.windowOfTab(sourceTabId);
+    if (source == null) return;
+    final tabId = controllerFor(sourceTabId)?.createViewAtHistoryDelta(delta);
+    if (tabId == null) return;
+    _tabs.addExisting(tabId);
+
+    // A popup takes no tabs of its own.
+    final target = source.isPopup
+        ? session.lastFocused(kind: BrowserWindowKind.normal)
+        : source;
+    if (target == null) {
+      _openWindowWith(tabId);
+      return;
+    }
+    _openerByTab[tabId] = sourceTabId;
+    final sourceIndex = target.tabIds.indexOf(sourceTabId);
+    _commit(
+      session.insertTab(
+        target.id,
+        tabId,
+        index: sourceIndex < 0 ? null : sourceIndex + 1,
+        activate: activate,
+      ),
+    );
+    if (activate) _route(tabId);
+  }
+
   /// Opens the tab closed last again, in a new tab of [windowId].
   bool reopenClosedTab({int? windowId}) {
     if (_closedTabs.isEmpty) return false;

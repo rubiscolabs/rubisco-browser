@@ -402,6 +402,11 @@ LADYBIRD_API void go_back(int view_id);
 LADYBIRD_API void go_forward(int view_id);
 LADYBIRD_API bool can_go_back(int view_id);
 LADYBIRD_API bool can_go_forward(int view_id);
+// Creates a view holding a copy of this view's session history and
+// sessionStorage, at the entry delta steps from the current one, and loads that
+// entry. Returns the new view's id, or -1 if there is no such entry. This view
+// is left as it is.
+LADYBIRD_API int create_web_view_at_history_delta(int view_id, int delta);
 LADYBIRD_API char *get_view_url(int view_id);
 
 // Returns the profile's config directory, where embedder-owned per-profile

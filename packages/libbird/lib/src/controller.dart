@@ -949,6 +949,26 @@ class LadybirdController {
     _refreshNavigationState();
   }
 
+  /// Creates a view holding a copy of this one's session history, showing the
+  /// entry [delta] steps from the current one, and leaves this one as it is.
+  /// Returns the new view's id, for [LadybirdController.fromExistingViewId], or
+  /// null if there is no such entry.
+  int? createViewAtHistoryDelta(int delta) {
+    try {
+      final create = _openLadybirdLibrary()
+          .lookupFunction<
+            ffi.Int Function(ffi.Int, ffi.Int),
+            int Function(int, int)
+          >('create_web_view_at_history_delta');
+      final viewId = create(_viewId, delta);
+      return viewId < 0 ? null : viewId;
+    } on ArgumentError catch (error) {
+      // A native library from before this existed.
+      debugPrint('[LibBird] The engine cannot copy a tab: $error');
+      return null;
+    }
+  }
+
   bool canGoBack() {
     return canGoBackNotifier.value;
   }

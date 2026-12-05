@@ -1,6 +1,7 @@
 import 'package:bird_core/bird_core.dart';
 import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:rubisco_browser/features/bookmarks/bookmark_actions.dart';
@@ -14,6 +15,7 @@ import 'package:rubisco_browser/features/browser/components/browser_context_menu
 import 'package:rubisco_browser/features/browser/components/desktop/downloads/downloads_button.dart';
 import 'package:rubisco_browser/features/browser/components/desktop/extensions/extensions_button.dart';
 import 'package:rubisco_browser/features/extensions/extension_action_buttons.dart';
+import 'package:rubisco_browser/features/new_tab/new_tab_tiles.dart';
 import 'package:rubisco_browser/features/browser/components/desktop/omnibox/omnibox_search_field.dart';
 import 'package:rubisco_browser/features/browser/state/tab_actions.dart';
 import 'package:rubisco_browser/features/windows/browser_shell.dart';
@@ -618,6 +620,16 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
     }
   }
 
+  // As in other browsers, the tab opens behind this one unless Shift is held.
+  void _openHistoryEntryInNewTab(LadybirdController tab, int delta) {
+    BrowserTabActions.openHistoryEntryInNewTab(
+      ref,
+      viewId: tab.viewId,
+      delta: delta,
+      activate: HardwareKeyboard.instance.isShiftPressed,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final colors = context.bird;
@@ -644,14 +656,13 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
                 ValueListenableBuilder<bool>(
                   valueListenable: currentTabController.canGoBackNotifier,
                   builder: (context, canGoBack, child) {
-                    return BirdToolbarButton(
+                    return _HistoryButton(
                       glyph: BirdGlyph.back,
                       tooltip: 'Back',
-                      onPressed: canGoBack
-                          ? () {
-                              currentTabController.goBack();
-                            }
-                          : null,
+                      enabled: canGoBack,
+                      onGo: currentTabController.goBack,
+                      onOpenInNewTab: () =>
+                          _openHistoryEntryInNewTab(currentTabController, -1),
                     );
                   },
                 ),
@@ -659,14 +670,13 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
                 ValueListenableBuilder<bool>(
                   valueListenable: currentTabController.canGoForwardNotifier,
                   builder: (context, canGoForward, child) {
-                    return BirdToolbarButton(
+                    return _HistoryButton(
                       glyph: BirdGlyph.forward,
                       tooltip: 'Forward',
-                      onPressed: canGoForward
-                          ? () {
-                              currentTabController.goForward();
-                            }
-                          : null,
+                      enabled: canGoForward,
+                      onGo: currentTabController.goForward,
+                      onOpenInNewTab: () =>
+                          _openHistoryEntryInNewTab(currentTabController, 1),
                     );
                   },
                 ),
@@ -731,6 +741,38 @@ class _BrowserOmniboxBarState extends ConsumerState<BrowserOmniboxBar> {
             ],
           ],
         ),
+      ),
+    );
+  }
+}
+
+// Back or Forward. A click goes there; a middle click, or a click with Command
+// (Control elsewhere than a Mac) held, goes there in a new tab.
+class _HistoryButton extends StatelessWidget {
+  const _HistoryButton({
+    required this.glyph,
+    required this.tooltip,
+    required this.enabled,
+    required this.onGo,
+    required this.onOpenInNewTab,
+  });
+
+  final BirdGlyph glyph;
+  final String tooltip;
+  final bool enabled;
+  final VoidCallback onGo;
+  final VoidCallback onOpenInNewTab;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTertiaryTapUp: enabled ? (_) => onOpenInNewTab() : null,
+      child: BirdToolbarButton(
+        glyph: glyph,
+        tooltip: tooltip,
+        onPressed: enabled
+            ? () => wantsOwnTab ? onOpenInNewTab() : onGo()
+            : null,
       ),
     );
   }
