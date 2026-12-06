@@ -278,15 +278,16 @@ class _SettingsPageState extends ConsumerState<SettingsPage> {
                 'What the address bar searches with when what you type is '
                 'not an address.',
             control: BirdSelect<String>(
-              value: settings.searchEngineName ?? '',
+              value:
+                  settings.searchEngineName ??
+                  LadybirdController.fallbackSearchEngine.name,
               semanticLabel: 'Search engine',
               options: [
-                const BirdOption('', 'Default'),
                 for (final engine in engines)
                   BirdOption(engine.name, engine.name),
               ],
               onChanged: (name) => _apply({
-                'searchEngine': {'engine': name.isEmpty ? null : name},
+                'searchEngine': {'engine': name},
               }),
             ),
           ),

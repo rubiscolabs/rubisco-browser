@@ -392,6 +392,7 @@ class LadybirdController {
     }
 
     _bindings.init_ladybird();
+    _selectFallbackSearchEngineIfNone();
 
     if (!_downloadsSeeded) {
       _downloadsSeeded = true;
@@ -1066,8 +1067,8 @@ class LadybirdController {
     return name;
   }
 
-  // Sets the active search engine by name. Pass null to clear the selection
-  // and fall back to [fallbackSearchEngine]. Throws [ArgumentError] if no
+  // Sets the active search engine by name. Pass null to go back to
+  // [fallbackSearchEngine]. Throws [ArgumentError] if no
   // engine by that name exists -- the engine refuses an unknown name rather
   // than silently dropping the selection, so a typo can't look like success.
   void setSearchEngine(String? name) => selectSearchEngine(name);
@@ -1077,6 +1078,7 @@ class LadybirdController {
   static void selectSearchEngine(String? name) {
     if (name == null || name.isEmpty) {
       _staticBindings.set_search_engine(ffi.nullptr);
+      _selectFallbackSearchEngineIfNone();
       return;
     }
     final namePtr = name.toNativeUtf8();
@@ -1136,7 +1138,18 @@ class LadybirdController {
     selectSearchEngine(newName);
   }
 
-  // Used when no search engine has been explicitly configured.
+  /// Gives the engine [fallbackSearchEngine] where it has none. What the engine
+  /// does with a search engine of its own accord, such as asking it for
+  /// suggestions, it does with the one it has been given, and with none it does
+  /// nothing.
+  static void _selectFallbackSearchEngineIfNone() {
+    if (searchEngineName() != null) return;
+    final name = fallbackSearchEngine.name.toNativeUtf8();
+    _staticBindings.set_search_engine(name.cast<ffi.Char>());
+    malloc.free(name);
+  }
+
+  // What a new profile searches with.
   static const LadybirdSearchEngine fallbackSearchEngine = LadybirdSearchEngine(
     name: 'DuckDuckGo',
     queryUrl: 'https://duckduckgo.com/?q=%s',
@@ -1293,17 +1306,20 @@ class LadybirdController {
       jsonPtr.cast<ffi.Char>(),
     );
     malloc.free(jsonPtr);
+    _selectFallbackSearchEngineIfNone();
     return applied;
   }
 
   /// Removes a custom search engine by name. Builtin engines and unknown
-  /// names change nothing. Removing the selected engine clears the selection.
+  /// names change nothing. Removing the selected engine goes back to
+  /// [fallbackSearchEngine].
   static bool removeCustomSearchEngine(String name) {
     final namePtr = name.toNativeUtf8();
     final removed = _staticBindings.remove_custom_search_engine(
       namePtr.cast<ffi.Char>(),
     );
     malloc.free(namePtr);
+    _selectFallbackSearchEngineIfNone();
     return removed;
   }
 

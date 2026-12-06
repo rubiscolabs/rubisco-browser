@@ -52,7 +52,9 @@ if [[ -d "${LADYBIRD_DIR}" && "${needs_clone_into_existing}" -eq 0 ]]; then
   fi
 fi
 
+fresh_clone=0
 if [[ ! -d "${LADYBIRD_DIR}" || "${needs_clone_into_existing}" -eq 1 ]]; then
+  fresh_clone=1
   git clone --filter=blob:none --branch "${LADYBIRD_REF}" "${LADYBIRD_REPOSITORY}" "${LADYBIRD_DIR}"
 else
   current_remote="$(git -C "${LADYBIRD_DIR}" remote get-url origin 2>/dev/null || true)"
@@ -80,7 +82,10 @@ if [[ "${current_revision}" != "${LADYBIRD_REVISION}" ]]; then
   # build silently discarded that forward progress (nothing was ever lost --
   # `git log --all`/reflog still had it -- but it looked and felt like local
   # work kept getting reverted).
-  if [[ -z "${current_status}" ]] && git -C "${LADYBIRD_DIR}" merge-base --is-ancestor "${LADYBIRD_REVISION}" "${current_revision}" 2>/dev/null; then
+  #
+  # A clone made just now has no such work. Where it is ahead of the pin, the
+  # branch has only moved on since, and the pin is what to build.
+  if [[ "${fresh_clone}" -eq 0 && -z "${current_status}" ]] && git -C "${LADYBIRD_DIR}" merge-base --is-ancestor "${LADYBIRD_REVISION}" "${current_revision}" 2>/dev/null; then
     needs_checkout=0
   else
     needs_checkout=1

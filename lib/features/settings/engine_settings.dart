@@ -58,7 +58,7 @@ class EngineSettings {
 
   // Search
 
-  /// The chosen engine's name, or null when the engine's default is used.
+  /// The chosen engine's name, or null before the engine has started.
   String? get searchEngineName => _string(['searchEngine', 'engine']);
 
   /// Whether the address bar asks the search engine what to suggest, which
