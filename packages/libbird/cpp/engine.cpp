@@ -2,6 +2,8 @@
 #include "LibWebView/Application.h"
 #include <map>
 #include <cstdio>
+#include <atomic>
+#include <ctime>
 #include <chrono>
 #include <cstdlib>
 #include <cerrno>
@@ -2937,6 +2939,9 @@ public:
         Web::wheel_tick_120ths_from_pixel_delta(wheel_delta_y,
                                                 wheel_delta_precision);
 
+    if (*type == Web::MouseEvent::Type::MouseWheel)
+      m_probe_wheel_input_ns.store(probe_now_ns(), std::memory_order_relaxed);
+
     enqueue_input_event(
         Web::MouseEvent{*type,
                         position,
@@ -2984,6 +2989,18 @@ public:
     return m_click_count;
   }
 
+  // When the last wheel input reached the engine, for the macOS plugin's
+  // latency probe (LADYBIRD_LATENCY_PROBE=1), on the clock it reads.
+  std::atomic<uint64_t> m_probe_wheel_input_ns{0};
+  static uint64_t probe_now_ns() {
+#ifdef __APPLE__
+    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+#else
+    return std::chrono::duration_cast<std::chrono::nanoseconds>(
+               std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+#endif
+  }
   int m_click_count{0};
   int m_last_click_button{0};
   std::chrono::steady_clock::time_point m_last_click_time{};
@@ -4608,6 +4625,14 @@ bool acquire_latest_linux_dmabuf_frame(int view_id,
   out_frame->premultiplied = snapshot.premultiplied;
   out_frame->generation = snapshot.generation;
   return true;
+}
+
+// Not in engine.h: only the macOS plugin's latency probe reads it.
+extern "C" LADYBIRD_API uint64_t probe_last_wheel_input_ns(int view_id) {
+  auto it = g_web_views.find(view_id);
+  if (it == g_web_views.end())
+    return 0;
+  return it->second->m_probe_wheel_input_ns.load(std::memory_order_relaxed);
 }
 
 void set_frame_callback(int view_id, FrameCallback callback, void *context) {

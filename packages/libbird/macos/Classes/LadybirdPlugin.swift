@@ -13,6 +13,64 @@ private let pumpActivityWindow: CFTimeInterval = 0.5
 private let generationResetThreshold: UInt64 = 256
 private let queueStallGenerationThreshold: UInt64 = 120
 
+@_silgen_name("probe_last_wheel_input_ns")
+func probe_last_wheel_input_ns(_ view_id: Int32) -> UInt64
+
+// LADYBIRD_LATENCY_PROBE=1 prints how long a scroll takes on its way to the
+// screen, in two parts, every 60 scrolls it sees: from the wheel input reaching
+// the engine to the first frame the engine hands over after it ("page"), and
+// from there to Flutter taking that frame to draw it ("flutter": the wait for
+// its next frame). The first frame after an input may be an earlier input's, so
+// read the medians. Flutter's own part before the engine, and the display's after
+// it, are not seen.
+private let latencyProbeEnabled =
+  ProcessInfo.processInfo.environment["LADYBIRD_LATENCY_PROBE"] == "1"
+
+final class LatencyProbe {
+  static let shared = LatencyProbe()
+  private let lock = NSLock()
+  private var seenInput: [Int32: UInt64] = [:]
+  private var pending: [Int32: (input: UInt64, frame: UInt64)] = [:]
+  private var page: [Double] = []
+  private var flutter: [Double] = []
+
+  private static func now() -> UInt64 { clock_gettime_nsec_np(CLOCK_UPTIME_RAW) }
+
+  func frameArrived(viewId: Int32) {
+    let input = probe_last_wheel_input_ns(viewId)
+    let frame = Self.now()
+    lock.lock()
+    defer { lock.unlock() }
+    guard input != 0, input != seenInput[viewId], pending[viewId] == nil else { return }
+    seenInput[viewId] = input
+    // A frame long after the input is not its answer.
+    guard frame > input, frame - input < 500_000_000 else { return }
+    pending[viewId] = (input, frame)
+  }
+
+  func frameSampled(viewId: Int32) {
+    let sampled = Self.now()
+    lock.lock()
+    defer { lock.unlock() }
+    guard let p = pending.removeValue(forKey: viewId), sampled >= p.frame else { return }
+    page.append(Double(p.frame - p.input) / 1e6)
+    flutter.append(Double(sampled - p.frame) / 1e6)
+    guard page.count >= 60 else { return }
+    func summary(_ values: [Double]) -> String {
+      let sorted = values.sorted()
+      let mean = values.reduce(0, +) / Double(values.count)
+      return String(
+        format: "median %.1f mean %.1f max %.1f ms", sorted[sorted.count / 2], mean,
+        sorted.last ?? 0)
+    }
+    print(
+      "[Ladybird][macOS][latency] n=\(page.count) page: \(summary(page)); flutter: \(summary(flutter))"
+    )
+    page.removeAll()
+    flutter.removeAll()
+  }
+}
+
 @_silgen_name("get_latest_pixel_buffer")
 func get_latest_pixel_buffer(_ view_id: Int32) -> UnsafeMutableRawPointer?
 
@@ -39,6 +97,7 @@ class LadybirdTexture: NSObject, FlutterTexture {
     guard let ptr = get_latest_pixel_buffer(viewId) else {
       return nil
     }
+    if latencyProbeEnabled { LatencyProbe.shared.frameSampled(viewId: viewId) }
     let buffer = Unmanaged<CVPixelBuffer>.fromOpaque(ptr).takeRetainedValue()
     return Unmanaged.passRetained(buffer)
   }
@@ -264,6 +323,7 @@ public class LadybirdPlugin: NSObject, FlutterPlugin {
         let ctx = Unmanaged<TextureContext>.fromOpaque(contextPtr).takeUnretainedValue()
 
         let generation = get_frame_generation(ctx.viewId)
+        if latencyProbeEnabled { LatencyProbe.shared.frameArrived(viewId: ctx.viewId) }
 
         ctx.stateLock.lock()
         ctx.nativeFrameCallbacks += 1
