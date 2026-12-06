@@ -2,6 +2,7 @@
 #include "LibWebView/Application.h"
 #include <map>
 #include <cstdio>
+#include <chrono>
 #include <cstdlib>
 #include <cerrno>
 #include <memory>
@@ -2949,12 +2950,44 @@ public:
                         wheel_tick_120ths_y,
                         wheel_delta_precision,
                         scroll_gesture_phase,
-                        *type == Web::MouseEvent::Type::MouseDown ||
-                                *type == Web::MouseEvent::Type::MouseUp
-                            ? 1
-                            : 0,
+                        click_count_for(*type, button, position),
                         nullptr});
   }
+
+  // How many presses in a row this one is, which the page uses to select a
+  // word (two) or a paragraph (three). The embedder is what counts them, as
+  // Ladybird's own frontends do: a press near the last one, soon enough after
+  // it, adds to the run; any other starts a new one. A release has its press's
+  // count.
+  int click_count_for(Web::MouseEvent::Type type, int button,
+                      Web::DevicePixelPoint position) {
+    if (type == Web::MouseEvent::Type::MouseUp)
+      return m_click_count;
+    if (type != Web::MouseEvent::Type::MouseDown)
+      return 0;
+    auto const now = std::chrono::steady_clock::now();
+    auto const elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+                             now - m_last_click_time)
+                             .count();
+    auto const distance = std::abs(position.x().value() -
+                                   m_last_click_position.x().value()) +
+                          std::abs(position.y().value() -
+                                   m_last_click_position.y().value());
+    if (m_click_count > 0 && button == m_last_click_button &&
+        elapsed < 500 && distance < 20)
+      ++m_click_count;
+    else
+      m_click_count = 1;
+    m_last_click_time = now;
+    m_last_click_position = position;
+    m_last_click_button = button;
+    return m_click_count;
+  }
+
+  int m_click_count{0};
+  int m_last_click_button{0};
+  std::chrono::steady_clock::time_point m_last_click_time{};
+  Web::DevicePixelPoint m_last_click_position{};
 
   void dispatch_touch_event(int phase, int pointer_id, int x, int y,
                             double width, double height, double pressure) {
