@@ -1959,17 +1959,7 @@ public:
     add_separator(items);
     add_action(
         items, "Copy Image"sv,
-        [bitmap = request.image_bitmap] {
-          if (!bitmap.has_value() || !bitmap->is_valid())
-            return;
-          auto encoded = Gfx::PNGWriter::encode(*bitmap->bitmap());
-          if (encoded.is_error())
-            return;
-          WebView::Application::the().insert_clipboard_item(
-              { { { MUST(String::from_utf8("image/png"sv)),
-                    ByteString { encoded.value().bytes() } } } });
-        },
-        request.image_bitmap.has_value());
+        [this] { copy_context_menu_image(); }, request.image_can_be_copied);
     add_copy_url_action(items, "Copy Image Address"sv, url);
     add_action(items, "Save Image As…"sv,
                [this, url, image_mime_type = request.image_mime_type] {
@@ -2075,7 +2065,7 @@ public:
   }
 
   // What the menu is about, for a UI that shows it beside the menu: a phone's
-  // long-press menu heads it with the address and a picture of the image.
+  // long-press menu heads it with the address.
   static void describe_context_menu_target(
       JsonObject &menu, WebView::ContextMenuRequest const &request) {
     if (request.link_navigation.has_value())
@@ -2086,20 +2076,6 @@ public:
       menu.set("mediaURL"sv, request.navigation->url.serialize());
     else if (request.media.has_value() && request.media->media_url.has_value())
       menu.set("mediaURL"sv, request.media->media_url->serialize());
-
-    // A very large picture is not worth encoding to show it small.
-    static constexpr u64 largest_preview_area = 4'000'000;
-    if (!request.image_bitmap.has_value() || !request.image_bitmap->is_valid())
-      return;
-    auto const &bitmap = *request.image_bitmap->bitmap();
-    if (static_cast<u64>(bitmap.width()) * static_cast<u64>(bitmap.height()) >
-        largest_preview_area)
-      return;
-    auto png = Gfx::PNGWriter::encode(bitmap);
-    if (png.is_error())
-      return;
-    if (auto encoded = encode_base64(png.value().bytes()); !encoded.is_error())
-      menu.set("imageData"sv, encoded.release_value());
   }
 
   // The view says what the user asked a menu for; the engine, as the UI, makes

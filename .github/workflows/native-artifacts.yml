@@ -819,9 +819,14 @@ jobs:
           # Pinned, as the other platforms' builds are: Ladybird builds with
           # -Werror and is not yet held to the warnings of newer releases. Raise
           # it when Ladybird does.
-          choco upgrade llvm --version=22.1.8 --allow-downgrade -y --no-progress
+          # Chocolatey's feed answers 503 now and then, and choco can fail to
+          # find a package and still succeed, so try until clang is the one.
+          for attempt in 1 2 3 4 5; do
+            choco upgrade llvm --version=22.1.8 --allow-downgrade -y --no-progress || true
+            clang-cl --version | grep -Eq 'clang version 22\.' && break
+            sleep $((attempt * 30))
+          done
           clang-cl --version
-          # choco can fail to find a package and still succeed.
           clang-cl --version | grep -Eq 'clang version 22\.' \
             || { echo "::error::clang-cl is not 22"; exit 1; }
 
