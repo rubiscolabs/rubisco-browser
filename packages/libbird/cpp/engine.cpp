@@ -2542,7 +2542,7 @@ public:
     // longer does.
     on_crash_overlay_state_change = [this](bool) { report_crash_state(); };
 
-    on_pointer_lock_change = [this](bool locked) {
+    on_pointer_lock_change = [this](bool locked, String const &) {
       m_pointer_locked = locked;
       if (locked) {
         m_locked_position = m_last_pointer_position;
@@ -2556,6 +2556,11 @@ public:
       }
       if (callback)
         callback(m_view_id, locked);
+      // The view asks the UI to take the pointer before the page has it. The
+      // embedder takes it on the callback, and gives it back through
+      // exit_pointer_lock() if it cannot.
+      if (locked)
+        did_capture_pointer();
     };
 
     set_up_passkey_prompts();
