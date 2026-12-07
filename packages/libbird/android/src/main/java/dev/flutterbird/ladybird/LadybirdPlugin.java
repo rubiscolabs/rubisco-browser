@@ -63,6 +63,32 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
         }
     };
 
+    // The engine says when it has handled what arrived, a finished frame among it. A frame is drawn then, in the
+    // time before the screen's next refresh, instead of at that refresh, where drawing it races Flutter's own frame
+    // for the screen and is now and then late by one.
+    private static volatile LadybirdPlugin current;
+    private boolean arrivedFramesPosted = false;
+    private final Runnable drawArrivedFrames = new Runnable() {
+        @Override
+        public void run() {
+            arrivedFramesPosted = false;
+            for (TextureContext textureContext : new ArrayList<>(activeTextures.values())) {
+                renderLatestFrame(textureContext, false);
+            }
+        }
+    };
+
+    // Called by the engine's native code, on the main thread.
+    @SuppressWarnings("unused")
+    private static void onArrivedEventsHandled() {
+        LadybirdPlugin plugin = current;
+        if (plugin == null || plugin.arrivedFramesPosted || plugin.activeTextures.isEmpty()) {
+            return;
+        }
+        plugin.arrivedFramesPosted = true;
+        plugin.mainHandler.post(plugin.drawArrivedFrames);
+    }
+
     private MethodChannel channel;
     private PageAutofill autofill;
     private PointerCapture pointerCapture;
@@ -79,6 +105,7 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
         applicationContext = flutterPluginBinding.getApplicationContext();
         channel = new MethodChannel(flutterPluginBinding.getBinaryMessenger(), "ladybird");
         channel.setMethodCallHandler(this);
+        current = this;
         autofill = new PageAutofill(flutterPluginBinding.getBinaryMessenger());
         pointerCapture = new PointerCapture(flutterPluginBinding.getBinaryMessenger());
 
@@ -96,8 +123,11 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
         }
         // Before any view is made, so that each is paced to the screen.
         nativeSetDisplayRefreshRate(highestRefreshRate(flutterPluginBinding.getApplicationContext()));
+        nativeWatchArrivedEvents(true);
 
-        renderThread = new android.os.HandlerThread("LadybirdRenderThread");
+        // Display priority, as the frame threads of the engine have: this one draws each frame into Flutter's texture,
+        // and a thread that works in short bursts is otherwise run on a slow core.
+        renderThread = new android.os.HandlerThread("LadybirdRenderThread", android.os.Process.THREAD_PRIORITY_DISPLAY);
         renderThread.start();
         renderHandler = new Handler(renderThread.getLooper());
     }
@@ -155,6 +185,10 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
 
     @Override
     public void onDetachedFromEngine(FlutterPlugin.FlutterPluginBinding binding) {
+        nativeWatchArrivedEvents(false);
+        current = null;
+        mainHandler.removeCallbacks(drawArrivedFrames);
+        arrivedFramesPosted = false;
         android.view.Choreographer.getInstance().removeFrameCallback(frameCallback);
         pumpScheduled = false;
 
@@ -306,12 +340,18 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
     }
 
     private void renderLatestFrame(TextureContext textureContext) {
+        renderLatestFrame(textureContext, true);
+    }
+
+    private void renderLatestFrame(TextureContext textureContext, boolean isPump) {
         if (!textureContext.active) {
             return;
         }
 
         long generation = nativeGetFrameGeneration(textureContext.viewId);
-        textureContext.nativeFrameCallbacks += 1;
+        if (isPump) {
+            textureContext.nativeFrameCallbacks += 1;
+        }
 
         // A view that never shows anything gives no other sign of where its
         // frames stop: no generation means the engine presented nothing, no size
@@ -354,8 +394,12 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
         // moment, from the frames and the box it is shown in, and whenever they
         // differed the page was stretched to fit.
 
-        final HardwareBuffer buffer = nativeGetHardwareBuffer(textureContext.viewId);
-        if (buffer == null) {
+        // A buffer drawn before is drawn from the bitmap already made of it. Wrapping it anew each frame makes
+        // the graphics driver import it again each time, which costs a third of the render thread's time.
+        final long bufferId = nativeGetHardwareBufferId(textureContext.viewId);
+        final boolean bufferKnown = bufferId != 0 && textureContext.bitmaps.containsKey(bufferId);
+        final HardwareBuffer buffer = bufferKnown ? null : nativeGetHardwareBuffer(textureContext.viewId);
+        if (buffer == null && !bufferKnown) {
             android.util.Log.e("LadybirdPlugin", "nativeGetHardwareBuffer returned null!");
             textureContext.queuedDrops += 1;
             return;
@@ -364,7 +408,7 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
         final Surface surface = textureContext.producer.getSurface();
         if (surface == null || !surface.isValid()) {
             android.util.Log.e("LadybirdPlugin", "Surface is null or invalid!");
-            buffer.close();
+            if (buffer != null) buffer.close();
             textureContext.queuedDrops += 1;
             return;
         }
@@ -383,7 +427,18 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
                     try {
                         canvas = surface.lockHardwareCanvas();
                         canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR);
-                        Bitmap bitmap = Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB));
+                        Bitmap bitmap = bufferId != 0 ? textureContext.bitmaps.get(bufferId) : null;
+                        if (bitmap == null && buffer != null) {
+                            bitmap = Bitmap.wrapHardwareBuffer(buffer, ColorSpace.get(ColorSpace.Named.SRGB));
+                            if (bitmap != null && bufferId != 0) {
+                                // A resize makes new buffers with new ids: drop the old ones' bitmaps. They are not
+                                // recycled, as a frame drawn from one may still be waiting to be shown.
+                                if (textureContext.bitmaps.size() >= 8) {
+                                    textureContext.bitmaps.clear();
+                                }
+                                textureContext.bitmaps.put(bufferId, bitmap);
+                            }
+                        }
                         if (bitmap != null) {
                             // 1:1 at the top-left corner, whatever size the frame
                             // is: a frame smaller than the canvas leaves the rest
@@ -402,7 +457,7 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
                         if (canvas != null) {
                             surface.unlockCanvasAndPost(canvas);
                         }
-                        buffer.close();
+                        if (buffer != null && textureContext.bitmaps.get(bufferId) == null) buffer.close();
                         textureContext.frameNotifyQueued = false;
                         // The engine is only ever called on the main thread.
                         mainHandler.post(() -> {
@@ -414,7 +469,7 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
                 }
             });
         } else {
-            buffer.close();
+            if (buffer != null) buffer.close();
             textureContext.frameNotifyQueued = false;
         }
     }
@@ -451,6 +506,8 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
         final int canvasWidth;
         final int canvasHeight;
         long lastFrameGeneration = 0;
+        // Bitmaps already made of the engine's buffers, by the system's id for each buffer.
+        final java.util.concurrent.ConcurrentHashMap<Long, Bitmap> bitmaps = new java.util.concurrent.ConcurrentHashMap<>();
         long nativeFrameCallbacks = 0;
         long queuedDrops = 0;
         long deliveredFrames = 0;
@@ -487,6 +544,8 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
 
     private static native void nativeSetFrameInUse(boolean inUse);
 
+    private static native void nativeWatchArrivedEvents(boolean watch);
+
     private static native void nativeTickLadybird();
 
     private static native long nativeGetFrameGeneration(int viewId);
@@ -496,4 +555,5 @@ public final class LadybirdPlugin implements FlutterPlugin, MethodCallHandler, A
     private static native int nativeGetSurfaceHeight(int viewId);
 
     private static native HardwareBuffer nativeGetHardwareBuffer(int viewId);
+    private static native long nativeGetHardwareBufferId(int viewId);
 }

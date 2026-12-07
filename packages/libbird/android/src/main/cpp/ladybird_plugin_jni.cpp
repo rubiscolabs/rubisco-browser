@@ -1,6 +1,7 @@
 #include "../../../../cpp/engine.h"
 
 #include <android/hardware_buffer_jni.h>
+#include <android/log.h>
 #include <jni.h>
 
 #include <algorithm>
@@ -10,6 +11,41 @@
 
 static std::map<int, EglBlitter*> g_blitters;
 static std::mutex g_blitters_mutex;
+
+extern "C" void android_set_arrived_events_handled_callback(void (*callback)());
+
+static JavaVM *g_java_vm = nullptr;
+static jclass g_plugin_class = nullptr;
+static jmethodID g_events_handled_method = nullptr;
+
+// Runs on the thread the engine runs on, which is the main thread of the app.
+static void on_arrived_events_handled() {
+  JNIEnv *env = nullptr;
+  if (!g_java_vm || g_java_vm->GetEnv(reinterpret_cast<void **>(&env), JNI_VERSION_1_6) != JNI_OK || !env)
+    return;
+  env->CallStaticVoidMethod(g_plugin_class, g_events_handled_method);
+  if (env->ExceptionCheck())
+    env->ExceptionClear();
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_dev_flutterbird_ladybird_LadybirdPlugin_nativeWatchArrivedEvents(
+    JNIEnv *env, jclass clazz, jboolean watch) {
+  if (watch != JNI_TRUE) {
+    android_set_arrived_events_handled_callback(nullptr);
+    return;
+  }
+  env->GetJavaVM(&g_java_vm);
+  if (!g_plugin_class)
+    g_plugin_class = static_cast<jclass>(env->NewGlobalRef(clazz));
+  g_events_handled_method = env->GetStaticMethodID(clazz, "onArrivedEventsHandled", "()V");
+  if (!g_events_handled_method) {
+    env->ExceptionClear();
+    __android_log_print(ANDROID_LOG_ERROR, "LadybirdPlugin", "onArrivedEventsHandled was not found; frames are drawn at the tick");
+    return;
+  }
+  android_set_arrived_events_handled_callback(on_arrived_events_handled);
+}
 
 static const char *get_utf_chars(JNIEnv *env, jstring value) {
   if (!value)
@@ -94,6 +130,20 @@ Java_dev_flutterbird_ladybird_LadybirdPlugin_nativeGetHardwareBuffer(
 #else
   return nullptr;
 #endif
+}
+
+// The system's unique id for the frame's buffer, or 0 if there is none or it cannot be had. The id lets the plugin
+// draw a buffer it has drawn before from the image it already made of it.
+extern "C" JNIEXPORT jlong JNICALL
+Java_dev_flutterbird_ladybird_LadybirdPlugin_nativeGetHardwareBufferId(
+    JNIEnv *, jclass, jint view_id) {
+  void *ahb = get_android_hardware_buffer(view_id);
+  if (!ahb)
+    return 0;
+  uint64_t id = 0;
+  if (AHardwareBuffer_getId(static_cast<AHardwareBuffer *>(ahb), &id) == 0)
+    return static_cast<jlong>(id);
+  return 0;
 }
 
 extern "C" JNIEXPORT void JNICALL

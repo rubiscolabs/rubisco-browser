@@ -249,7 +249,7 @@ configure<LibraryExtension> {
     ndkVersion = "29.0.13599879"
 
     defaultConfig {
-        minSdk = 30
+        minSdk = 31
         consumerProguardFiles("consumer-rules.pro")
         if (!usePrebuiltNative) {
             externalNativeBuild {

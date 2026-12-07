@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -9,6 +10,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:ladybird/ladybird.dart';
 
+import '../native_momentum.dart';
 import 'keyboard_mirror.dart';
 import 'keys.dart';
 import 'page_crash_screen.dart';
@@ -103,6 +105,22 @@ class _LadybirdViewState extends State<LadybirdView>
   double _accumulatedWheelY = 0;
   Ticker? _momentumTicker;
 
+  // Flutter draws a frame only when asked, and a page's new image asks only
+  // once it has arrived. Android's frames reach the texture just before the
+  // next refresh, close enough that about 2% of refreshes go by with no frame
+  // drawn and the one after shows two steps of scroll at once. While a finger
+  // is scrolling or a fling runs, a ticker that does nothing keeps a frame
+  // drawn at every refresh.
+  Ticker? _frameKeeper;
+
+  void _keepFramesFlowing() {
+    if (defaultTargetPlatform != TargetPlatform.android) return;
+    _frameKeeper ??= createTicker((_) {
+      if (!_touchPanning && !_compositorFlingIsRunning) _frameKeeper?.stop();
+    });
+    if (!_frameKeeper!.isActive) _frameKeeper!.start();
+  }
+
   // Fingers: who each gesture belongs to, where each finger was last, and how
   // long the page may still take to say whether it keeps one.
   TouchArbiter _touch = TouchArbiter();
@@ -115,6 +133,20 @@ class _LadybirdViewState extends State<LadybirdView>
   // Set from a trackpad gesture's first step until its momentum is over, with
   // where its last step was, in the page's pixels.
   bool _trackpadScrolling = false;
+
+  // On macOS a trackpad's momentum is the system's own, passed on by the plugin
+  // (see NativeMomentum), and not made here. The fingers are on the pad between
+  // a pan's start and its end; the glide is under way once the first step of it
+  // has come; and if none comes soon after the lift, there is none.
+  StreamSubscription<NativeMomentumEvent>? _nativeMomentumEvents;
+  Timer? _nativeMomentumWait;
+  bool _panZoomActive = false;
+
+  // LADYBIRD_MOMENTUM_LOG=1 prints what the fingers' lift and the system's
+  // momentum are, to fit a curve of Dart's own to (see MacMomentumSimulation).
+  static final bool _logMomentum =
+      !kIsWeb && Platform.environment['LADYBIRD_MOMENTUM_LOG'] == '1';
+  bool _nativeMomentumRunning = false;
   Offset _trackpadScrollPosition = Offset.zero;
 
   // Platform-native scrolling physics trackers
@@ -559,6 +591,11 @@ class _LadybirdViewState extends State<LadybirdView>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _momentumTicker = createTicker(_onMomentumTick);
+    if (NativeMomentum.isAvailable) {
+      _nativeMomentumEvents = NativeMomentum.instance.events.listen(
+        _onNativeMomentum,
+      );
+    }
     _attachControllerListeners(widget.controller);
     _resolvePreviousFrame(widget.controller);
     _focusNode.addListener(_onFocusChanged);
@@ -847,8 +884,14 @@ class _LadybirdViewState extends State<LadybirdView>
   void _onFingerDown(PointerDownEvent event) {
     // A finger put down on a page that is still moving stops it, and does no
     // more than that.
-    final stopsPage = _momentumTicker?.isActive ?? false;
+    var stopsPage = _momentumTicker?.isActive ?? false;
     _stopMomentum();
+    if (_compositorFlingIsRunning) {
+      // The compositor's fling is not this widget's to stop, and a step of
+      // the touchpad's kind is what tells it to.
+      _stopCompositorFling(event.localPosition);
+      stopsPage = true;
+    }
     _focusNode.requestFocus();
     widget.controller.onTouchResult = _onTouchResult;
     _lastPointerPos = event.localPosition;
@@ -869,6 +912,62 @@ class _LadybirdViewState extends State<LadybirdView>
   void _onFingerGone(PointerEvent event, int phase) {
     if (_touch.lift(event.pointer)) _sendTouch(phase, event);
     _fingers.remove(event.pointer);
+    // A finger that stopped a fling and did not go on to scroll closes the
+    // gesture that stopping it opened. One that scrolls closes it itself.
+    if (_compositorFlings && _trackpadScrolling && !_touchPanning) {
+      _endTrackpadScroll(widget.controller);
+    }
+  }
+
+  // When the fling the compositor was handed will have run out, by the same
+  // reckoning as the system's.
+  DateTime? _compositorFlingEndsAt;
+  bool _touchPanning = false;
+
+  bool get _compositorFlingIsRunning {
+    final endsAt = _compositorFlingEndsAt;
+    if (!_compositorFlings || endsAt == null) return false;
+    if (DateTime.now().isAfter(endsAt)) {
+      _compositorFlingEndsAt = null;
+      return false;
+    }
+    return true;
+  }
+
+  void _noteCompositorFling(double speed) {
+    // Android's OverScroller, as ClampingScrollSimulation puts it.
+    final rate = math.log(0.78) / math.log(0.9);
+    final reference = 0.015 * (9.80665 * 39.37 * 160.0 * 0.84) / 0.35;
+    final seconds =
+        rate * 0.35 * math.pow(speed / reference, 1 / (rate - 1)).toDouble();
+    // The compositor's fling is started from its own reading of the finger, which is faster than this one, and
+    // lasts longer than what this speed gives; frames that stop before it does leave the page to skip refreshes.
+    _compositorFlingEndsAt = DateTime.now().add(
+      Duration(milliseconds: (seconds * 1000 * 1.6).round() + 400),
+    );
+    _keepFramesFlowing();
+  }
+
+  // A step with no distance, of the kind that interrupts a fling there.
+  void _stopCompositorFling(Offset localPosition) {
+    _compositorFlingEndsAt = null;
+    _trackpadScrolling = true;
+    _trackpadScrollPosition =
+        localPosition * MediaQuery.devicePixelRatioOf(context);
+    widget.controller.dispatchMouseEvent(
+      type: LadybirdController.mouseWheel,
+      x: _trackpadScrollPosition.dx.toInt(),
+      y: _trackpadScrollPosition.dy.toInt(),
+      button: 0,
+      buttons: 0,
+      modifiers: getModifiersForEvent(
+        HardwareKeyboard.instance.logicalKeysPressed,
+      ),
+      wheelDeltaX: 0,
+      wheelDeltaY: 0,
+      wheelDeltaPrecision: LadybirdController.wheelPrecise,
+      scrollGesturePhase: LadybirdController.scrollPhaseOngoing,
+    );
   }
 
   void _sendTouch(int phase, PointerEvent event) {
@@ -907,15 +1006,27 @@ class _LadybirdViewState extends State<LadybirdView>
       if (last != null) _sendTouch(LadybirdController.touchCancel, last);
     }
     if (step.dx != 0 || step.dy != 0) {
+      if (_compositorFlings) _trackpadScrolling = true;
+      if (_compositorFlings) {
+        _trackpadScrollPosition =
+            _lastPointerPos * MediaQuery.devicePixelRatioOf(context);
+      }
       _dispatchWheelDelta(
         _lastPointerPos,
         -step.dx,
         -step.dy,
         precision: LadybirdController.wheelPrecise,
+        phase: _compositorFlings ? LadybirdController.scrollPhaseOngoing : null,
       );
     }
     if (step.fling case final velocity?) {
-      _startFling(Offset(velocity.x, velocity.y));
+      if (_compositorFlings) {
+        // The compositor carries the flick on once its gesture ends.
+        _noteCompositorFling(math.sqrt(velocity.x * velocity.x + velocity.y * velocity.y));
+        _endTrackpadScroll(widget.controller);
+      } else {
+        _startFling(Offset(velocity.x, velocity.y));
+      }
     }
     if (!_touch.isWaiting) {
       _stopWaitingForPage();
@@ -1091,6 +1202,13 @@ class _LadybirdViewState extends State<LadybirdView>
   }
 
   void _onPointerPanZoomStart(PointerPanZoomStartEvent event) {
+    _panZoomActive = true;
+    _nativeMomentumWait?.cancel();
+    if (_nativeMomentumRunning) {
+      // The fingers are back: the glide is over.
+      _nativeMomentumRunning = false;
+      _endTrackpadScroll(widget.controller);
+    }
     _stopMomentum();
     _lastPointerPos = event.localPosition;
     _panZoomVelocityTracker = VelocityTracker.withKind(
@@ -1117,6 +1235,23 @@ class _LadybirdViewState extends State<LadybirdView>
   }
 
   void _onPointerPanZoomEnd(PointerPanZoomEndEvent event) {
+    _panZoomActive = false;
+    if (_logMomentum) {
+      final lift =
+          _panZoomVelocityTracker?.getVelocity().pixelsPerSecond ?? Offset.zero;
+      debugPrint(
+        '[momentum] lift vx=${lift.dx.toStringAsFixed(1)} vy=${lift.dy.toStringAsFixed(1)}',
+      );
+    }
+    if (NativeMomentum.isAvailable) {
+      // What glides on is the system's, which comes as its own events.
+      _panZoomVelocityTracker = null;
+      _nativeMomentumWait?.cancel();
+      _nativeMomentumWait = Timer(const Duration(milliseconds: 120), () {
+        if (!_nativeMomentumRunning) _endTrackpadScroll(widget.controller);
+      });
+      return;
+    }
     final Offset velocity =
         _panZoomVelocityTracker?.getVelocity().pixelsPerSecond ?? Offset.zero;
     _panZoomVelocityTracker = null;
@@ -1131,6 +1266,33 @@ class _LadybirdViewState extends State<LadybirdView>
     } else {
       _endTrackpadScroll(widget.controller);
     }
+  }
+
+  void _onNativeMomentum(NativeMomentumEvent event) {
+    // A glide of a scroll this view did not see, or one the fingers have
+    // already cut short.
+    if (!_trackpadScrolling || _panZoomActive) return;
+    if (_logMomentum) {
+      debugPrint(
+        '[momentum] t=${event.time.toStringAsFixed(4)} phase=${event.phase} dx=${event.dx} dy=${event.dy}',
+      );
+    }
+    _nativeMomentumWait?.cancel();
+    if (event.phase == NativeMomentumEvent.ended ||
+        event.phase == NativeMomentumEvent.cancelled) {
+      _nativeMomentumRunning = false;
+      _endTrackpadScroll(widget.controller);
+      return;
+    }
+    _nativeMomentumRunning = true;
+    if (event.dx == 0 && event.dy == 0) return;
+    _dispatchWheelDelta(
+      _lastPointerPos,
+      -event.dx,
+      -event.dy,
+      precision: LadybirdController.wheelPrecise,
+      phase: LadybirdController.scrollPhaseMomentum,
+    );
   }
 
   // Stops momentum that is running, which is also the end of its gesture.
@@ -1229,6 +1391,8 @@ class _LadybirdViewState extends State<LadybirdView>
       defaultTargetPlatform == TargetPlatform.iOS;
 
   void _onTouchPanStart(DragStartDetails details) {
+    _touchPanning = true;
+    _keepFramesFlowing();
     _focusNode.requestFocus();
     _stopMomentum();
     _lastPointerPos = details.localPosition;
@@ -1242,6 +1406,24 @@ class _LadybirdViewState extends State<LadybirdView>
       _applyTouch(_touch.pan(details.delta.dx, details.delta.dy));
       return;
     }
+    if (_compositorFlings) {
+      // A finger's drag is sent as a touchpad's is, in a gesture that it ends,
+      // and the compositor carries it on from there at its own pace: a fling
+      // stepped from here reaches it at whatever moment this thread gets to
+      // it, which is not the moment the compositor draws a frame, and now and
+      // then the one that was to bring a step brings none.
+      _trackpadScrolling = true;
+      _trackpadScrollPosition =
+          details.localPosition * MediaQuery.devicePixelRatioOf(context);
+      _dispatchWheelDelta(
+        details.localPosition,
+        -details.delta.dx,
+        -details.delta.dy,
+        precision: LadybirdController.wheelPrecise,
+        phase: LadybirdController.scrollPhaseOngoing,
+      );
+      return;
+    }
     _dispatchWheelDelta(
       details.localPosition,
       -details.delta.dx,
@@ -1250,10 +1432,26 @@ class _LadybirdViewState extends State<LadybirdView>
     );
   }
 
+  // Where the compositor's own momentum is used for a finger's fling.
+  static bool get _compositorFlings =>
+      defaultTargetPlatform == TargetPlatform.android;
+
+  void _onTouchPanCancel() {
+    _touchPanning = false;
+    if (_compositorFlings) _endTrackpadScroll(widget.controller);
+  }
+
   void _onTouchPanEnd(DragEndDetails details) {
+    _touchPanning = false;
     final velocity = details.velocity.pixelsPerSecond;
     if (widget.controller.hasTouchInput) {
       _applyTouch(_touch.panEnd((x: velocity.dx, y: velocity.dy)));
+      if (_compositorFlings) _endTrackpadScroll(widget.controller);
+      return;
+    }
+    if (_compositorFlings) {
+      // Ending the gesture is what starts the fling, if it was a flick.
+      _endTrackpadScroll(widget.controller);
       return;
     }
     _startFling(velocity);
@@ -1389,7 +1587,10 @@ class _LadybirdViewState extends State<LadybirdView>
     WidgetsBinding.instance.removeObserver(this);
     _detachControllerListeners(widget.controller);
     _detachTextInputConnection();
+    _nativeMomentumEvents?.cancel();
+    _nativeMomentumWait?.cancel();
     _momentumTicker?.stop();
+    _frameKeeper?.dispose();
     _endTrackpadScroll(widget.controller);
     _momentumTicker?.dispose();
     _focusNode.dispose();
@@ -1548,6 +1749,7 @@ class _LadybirdViewState extends State<LadybirdView>
                       onPanStart: _onTouchPanStart,
                       onPanUpdate: _onTouchPanUpdate,
                       onPanEnd: _onTouchPanEnd,
+                      onPanCancel: _onTouchPanCancel,
                       child: Listener(
                         onPointerDown: (e) {
                           if (_isPageTouch(e)) {

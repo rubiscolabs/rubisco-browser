@@ -116,6 +116,13 @@
 #include <unistd.h>
 #endif
 
+#ifdef __ANDROID__
+// How many frame buffers the plugin is drawing from. A buffer the compositor was
+// told it may paint into again is not one it can be drawing from, so the
+// release of one waits until none is (see FlutterViewImpl::release_backing_store).
+static int s_frames_in_use = 0;
+#endif
+
 namespace WebView {
 // The resource root the engine resolves `res/` out of; declared in
 // LibWebCommon/WebView/Utilities.h.
@@ -2959,6 +2966,28 @@ public:
                         nullptr});
   }
 
+#ifdef __ANDROID__
+  // The plugin draws the displayed frame from the buffer the compositor painted
+  // it into, and the compositor must not paint into it again until that is done.
+  // The frame that replaces it is still taken in at once.
+  void release_backing_store(i32 bitmap_id) override {
+    if (s_frames_in_use > 0) {
+      m_deferred_backing_store_releases.append(bitmap_id);
+      return;
+    }
+    WebView::ViewImplementation::release_backing_store(bitmap_id);
+  }
+
+  void release_deferred_backing_stores() {
+    auto bitmap_ids = move(m_deferred_backing_store_releases);
+    m_deferred_backing_store_releases.clear();
+    for (auto bitmap_id : bitmap_ids)
+      WebView::ViewImplementation::release_backing_store(bitmap_id);
+  }
+
+  AK::Vector<i32> m_deferred_backing_store_releases;
+#endif
+
   // How many presses in a row this one is, which the page uses to select a
   // word (two) or a paragraph (three). The embedder is what counts them, as
   // Ladybird's own frontends do: a press near the last one, soon enough after
@@ -3812,6 +3841,18 @@ public:
     return false;
   }
 
+  // A finger's fling on Android is the compositor's: the plugin sends the drag
+  // as a touchpad's gesture and the compositor carries it on once it ends (see
+  // _onTouchPanEnd in window.dart). Where the system reports momentum itself,
+  // as macOS does, the compositor leaves it be.
+  virtual bool platform_reports_scroll_momentum() const override {
+#if defined(__ANDROID__)
+    return false;
+#else
+    return true;
+#endif
+  }
+
   virtual Optional<WebView::ViewImplementation &>
   active_web_view() const override {
     if (g_active_view_id != -1) {
@@ -4167,17 +4208,15 @@ static void pump_engine() {
 // what arrives is handled as it arrives. Timers still wait for the tick.
 
 static int s_engine_events_fd = -1;
-// How many frame buffers the plugin is drawing from. Handling a message can hand
-// one back to be rendered into, so what arrives meanwhile waits.
-static int s_frames_in_use = 0;
-static bool s_events_waiting = false;
 static bool s_pumping_arrived_events = false;
+// Told when what arrived has been handled, so that a frame it brought can be
+// drawn at once instead of at the next tick.
+static void (*s_arrived_events_handled)() = nullptr;
 
 static void pump_arrived_events() {
   if (s_pumping_arrived_events)
     return;
   s_pumping_arrived_events = true;
-  s_events_waiting = false;
   // Handling one message can post another, which no descriptor announces.
   for (int round = 0; round < 4; ++round) {
     pump_engine();
@@ -4185,14 +4224,16 @@ static void pump_arrived_events() {
       break;
   }
   s_pumping_arrived_events = false;
+  if (s_arrived_events_handled)
+    s_arrived_events_handled();
 }
 
 static int on_engine_events(int fd, int, void *) {
   Core::EventLoopManagerUnix::consume_readiness(fd);
-  if (s_frames_in_use > 0)
-    s_events_waiting = true;
-  else
-    pump_arrived_events();
+  // What arrives is handled at once, a frame among it. A frame the plugin is
+  // drawing from is kept from being painted over by holding back the release of
+  // its buffer instead, and not by holding back whatever else arrives.
+  pump_arrived_events();
   // Go on watching.
   return 1;
 }
@@ -4212,10 +4253,20 @@ static void watch_engine_events() {
 }
 #endif
 
+// Not in engine.h, so as not to change the Dart bindings made from it. The
+// plugin's native library sets it.
+extern "C" LADYBIRD_API void android_set_arrived_events_handled_callback(
+    void (*callback)()) {
+#ifdef __ANDROID__
+  s_arrived_events_handled = callback;
+#else
+  (void)callback;
+#endif
+}
+
 extern "C" void tick_ladybird() {
 #ifdef __ANDROID__
   watch_engine_events();
-  s_events_waiting = false;
 #endif
   // This goes ahead even while a frame is being drawn from, so that nothing can
   // keep the engine waiting for longer than a refresh.
@@ -4233,8 +4284,10 @@ void set_android_display_refresh_rate(double refresh_rate) {
 void set_android_frame_in_use(bool in_use) {
 #ifdef __ANDROID__
   s_frames_in_use = max(0, s_frames_in_use + (in_use ? 1 : -1));
-  if (s_frames_in_use == 0 && s_events_waiting)
-    pump_arrived_events();
+  if (s_frames_in_use == 0) {
+    for (auto &view : g_web_views)
+      view.second->release_deferred_backing_stores();
+  }
 #else
   (void)in_use;
 #endif

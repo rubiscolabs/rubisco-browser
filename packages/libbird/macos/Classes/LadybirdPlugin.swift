@@ -142,12 +142,15 @@ public class LadybirdPlugin: NSObject, FlutterPlugin {
   private var pumpRequested = false
 
   private var pointerCapture: PointerCapture?
+  private var momentumChannel: FlutterMethodChannel?
 
   public static func register(with registrar: FlutterPluginRegistrar) {
     let channel = FlutterMethodChannel(name: "ladybird", binaryMessenger: registrar.messenger)
     let instance = LadybirdPlugin()
     instance.textureRegistry = registrar.textures
     instance.pointerCapture = PointerCapture(messenger: registrar.messenger)
+    instance.momentumChannel = FlutterMethodChannel(
+      name: "ladybird/momentum", binaryMessenger: registrar.messenger)
     registrar.addMethodCallDelegate(instance, channel: channel)
 
     instance.startLadybirdLoop()
@@ -239,8 +242,33 @@ public class LadybirdPlugin: NSObject, FlutterPlugin {
     ]
     inputMonitor = NSEvent.addLocalMonitorForEvents(matching: events) { [weak self] event in
       self?.notePumpActivity()
+      self?.forwardScrollMomentum(event)
       return event
     }
+  }
+
+  // The momentum that follows a scroll on a trackpad is the system's own, made
+  // to its curve and to the user's settings, and sent as scroll events. Flutter's
+  // embedder drops them and leaves the glide to the framework, whose curves are
+  // not macOS's. They are passed on, as Ladybird's own Qt frontend takes them,
+  // for the page to scroll by. The event goes on to Flutter unchanged.
+  private func forwardScrollMomentum(_ event: NSEvent) {
+    guard event.type == .scrollWheel, event.momentumPhase != [] else { return }
+    let phase: Int
+    switch event.momentumPhase {
+    case .began: phase = 1
+    case .changed: phase = 2
+    case .ended: phase = 3
+    default: phase = 4
+    }
+    momentumChannel?.invokeMethod(
+      "momentum",
+      arguments: [
+        "dx": Double(event.scrollingDeltaX),
+        "dy": Double(event.scrollingDeltaY),
+        "phase": phase,
+        "time": event.timestamp,
+      ])
   }
 
   private func stopInputMonitor() {

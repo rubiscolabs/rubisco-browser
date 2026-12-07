@@ -6,6 +6,8 @@
         android:extractNativeLibs="true"
         android:icon="@mipmap/launcher_icon"
         android:enableOnBackInvokedCallback="true">
+        <!-- Lets `adb shell` profile the release build (simpleperf, Perfetto), at no cost to its speed. -->
+        <profileable android:shell="true" />
         <activity
             android:name=".MainActivity"
             android:exported="true"
