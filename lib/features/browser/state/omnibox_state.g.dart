@@ -41,7 +41,7 @@ final class BrowserOmniboxProvider
   }
 }
 
-String _$browserOmniboxHash() => r'8100d185cb3b2327d3c1e37fc25dcf89b624ee78';
+String _$browserOmniboxHash() => r'52feb274b81df974bf92055d29587cb8fd046aba';
 
 abstract class _$BrowserOmnibox extends $Notifier<BrowserOmniboxState> {
   BrowserOmniboxState build();

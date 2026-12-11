@@ -17,14 +17,25 @@ list(APPEND PLUGIN_SOURCES
 )
 
 set(LADYBIRD_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../third_party/ladybird")
-set(VCPKG_TRIPLET "x64-linux-dynamic")
+# x64, or arm64 (as on Rubisco OS's phones), whose prebuilt copy comes from CI
+# or from tool/build_linux_arm64.sh. Each has a directory of its own to be
+# unpacked into, so that building for one does not undo the other.
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+  set(LIBBIRD_PLATFORM "linux-arm64")
+  set(VCPKG_TRIPLET "arm64-linux-dynamic")
+  set(LIBBIRD_PREBUILT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cpp/build/LadybirdBundleLinux-arm64")
+else()
+  set(LIBBIRD_PLATFORM "linux-x64")
+  set(VCPKG_TRIPLET "x64-linux-dynamic")
+  set(LIBBIRD_PREBUILT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cpp/build/LadybirdBundleLinux")
+endif()
 
 # Either compile the engine and Ladybird here, or unpack the copy CI built for
 # exactly this source. tool/libbird_native.sh decides (LIBBIRD_NATIVE_MODE, or
 # the native_mode.local file, see the README).
 set(LIBBIRD_NATIVE_TOOL "${CMAKE_CURRENT_SOURCE_DIR}/../tool/libbird_native.sh")
 execute_process(
-  COMMAND bash "${LIBBIRD_NATIVE_TOOL}" mode linux-x64
+  COMMAND bash "${LIBBIRD_NATIVE_TOOL}" mode ${LIBBIRD_PLATFORM}
   OUTPUT_VARIABLE LIBBIRD_RESOLVED_MODE
   OUTPUT_STRIP_TRAILING_WHITESPACE
   RESULT_VARIABLE LIBBIRD_MODE_RESULT
@@ -35,9 +46,8 @@ endif()
 
 if(LIBBIRD_RESOLVED_MODE STREQUAL "prebuilt")
   # A copy is laid out like the app bundle: lib/, libexec/ and share/.
-  set(LIBBIRD_PREBUILT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../cpp/build/LadybirdBundleLinux")
   execute_process(
-    COMMAND bash "${LIBBIRD_NATIVE_TOOL}" fetch linux-x64 "${LIBBIRD_PREBUILT_DIR}"
+    COMMAND bash "${LIBBIRD_NATIVE_TOOL}" fetch ${LIBBIRD_PLATFORM} "${LIBBIRD_PREBUILT_DIR}"
     RESULT_VARIABLE LIBBIRD_FETCH_RESULT
   )
   if(NOT LIBBIRD_FETCH_RESULT EQUAL 0)

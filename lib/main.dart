@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter/widgets.dart';
@@ -36,10 +37,10 @@ void main() async {
   // macOS, Linux and Windows give each browser window a window of its own.
   // Elsewhere the app is one window, or the screen. A Linux or Windows build
   // without Flutter's windowing feature, which only the master channel has, is
-  // one window too.
+  // one window too, and so is a Linux phone, where the app is the screen.
   if (Platform.isMacOS) {
     _runMultiWindow();
-  } else if (Platform.isLinux && windowingIsAvailable) {
+  } else if (Platform.isLinux && windowingIsAvailable && !isLinuxPhone) {
     _runLinuxMultiWindow();
   } else if (Platform.isWindows) {
     // The Windows runner makes no window of its own, so there is nothing to
@@ -157,7 +158,9 @@ void _runWindowsMultiWindow() {
 }
 
 Future<void> _runSingleWindow() async {
-  final isDesktop = Platform.isLinux || Platform.isWindows;
+  // A Linux phone's window is the screen, sized and decorated by the system:
+  // the runner leaves it undecorated, and there is nothing to set up here.
+  final isDesktop = (Platform.isLinux && !isLinuxPhone) || Platform.isWindows;
 
   if (isDesktop) {
     await windowManager.ensureInitialized();
@@ -249,6 +252,28 @@ class _MainAppState extends ConsumerState<MainApp> {
     },
     theme: mobileTheme(Brightness.light),
     darkTheme: mobileTheme(Brightness.dark),
-    builder: (context, child) => _keepOpen(child),
+    builder: (context, child) =>
+        _keepOpen(isLinuxPhone ? _withPhoneSafeArea(context, child) : child),
   );
+
+  // A Linux phone draws the app under its status bar and says nothing of it
+  // to Flutter: given as the view's padding, the mobile widgets keep clear of
+  // it as they do of Android's, with the top bar's colour going on under it.
+  Widget _withPhoneSafeArea(BuildContext context, Widget? child) {
+    final media = MediaQuery.of(context);
+    final inset = linuxPhoneSafeArea / media.devicePixelRatio;
+    EdgeInsets atLeast(EdgeInsets padding) => EdgeInsets.fromLTRB(
+      math.max(padding.left, inset.left),
+      math.max(padding.top, inset.top),
+      math.max(padding.right, inset.right),
+      math.max(padding.bottom, inset.bottom),
+    );
+    return MediaQuery(
+      data: media.copyWith(
+        padding: atLeast(media.padding),
+        viewPadding: atLeast(media.viewPadding),
+      ),
+      child: child ?? const SizedBox.shrink(),
+    );
+  }
 }

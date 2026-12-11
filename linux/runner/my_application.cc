@@ -130,6 +130,15 @@ static void my_application_activate(GApplication *application) {
     }
   }
 #endif
+  // A phone (Rubisco OS's phone session says so in the environment) shows the
+  // app full screen, with whatever decorations it has drawn by the system:
+  // GTK's own title bar would only take room from the page.
+  const gchar *form_factor = g_getenv("RUBISCO_FORM_FACTOR");
+  if (form_factor != nullptr &&
+      g_ascii_strcasecmp(form_factor, "mobile") == 0) {
+    use_header_bar = FALSE;
+    gtk_window_set_decorated(window, FALSE);
+  }
   if (use_header_bar) {
     GtkHeaderBar *header_bar = GTK_HEADER_BAR(gtk_header_bar_new());
     gtk_widget_show(GTK_WIDGET(header_bar));

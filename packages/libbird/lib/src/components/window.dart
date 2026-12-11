@@ -1386,9 +1386,12 @@ class _LadybirdViewState extends State<LadybirdView>
     }
   }
 
+  // Linux too: it runs phones (Rubisco OS's) and touchscreen laptops, where a
+  // finger has no other way to a page's context menu.
   static bool get _hasLongPressMenu =>
       defaultTargetPlatform == TargetPlatform.android ||
-      defaultTargetPlatform == TargetPlatform.iOS;
+      defaultTargetPlatform == TargetPlatform.iOS ||
+      defaultTargetPlatform == TargetPlatform.linux;
 
   void _onTouchPanStart(DragStartDetails details) {
     _touchPanning = true;

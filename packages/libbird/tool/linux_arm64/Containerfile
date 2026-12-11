@@ -1,0 +1,87 @@
+# The machine tool/build_linux_arm64.sh builds libbird's linux-arm64 native code
+# on, from an x64 Linux host: an arm64 Fedora, run under QEMU's user-mode
+# emulation, whose compilers are x64 programs that the host runs natively.
+#
+# Under emulation a compiler is about ten times slower, which makes Ladybird a
+# day's build. But the kernel runs an x64 program in an arm64 container
+# natively, as long as its loader and libraries are there. So the x64 stage
+# below is a Fedora with Clang, LLD and Rust, copied whole into /x86 of the
+# arm64 one, and Clang and Rust are asked for arm64 code. Everything else
+# (CMake, Ninja, Python, shell scripts, configure tests) is arm64 and emulated,
+# so the build sees an ordinary arm64 Fedora: nothing is cross-compiled as far
+# as Ladybird, vcpkg or the dependencies' own builds can tell, except that
+# Rust's host is x64 (see RUST_TARGET_TRIPLE in the build script).
+#
+# Both are the same Fedora release, so the two Clangs agree, and what is built
+# links against the libraries of the release the app runs on.
+
+ARG FEDORA_RELEASE=45
+
+FROM --platform=linux/amd64 quay.io/fedora/fedora:${FEDORA_RELEASE} AS x86
+# The Rust toolchain Ladybird pins (rust-toolchain.toml), passed in by the
+# build script.
+ARG RUST_CHANNEL
+RUN dnf -y install clang lld llvm gcc gcc-c++ glibc-devel libstdc++-devel rustup \
+    && dnf clean all
+# Clang finds its linker as `ld` beside itself, and this one has to link arm64
+# as well as x64 (Rust's build scripts), which only LLD does.
+RUN ln -sfn ld.lld /usr/bin/ld
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo
+RUN rustup-init -y --no-modify-path --profile minimal --default-toolchain none \
+    && /opt/cargo/bin/rustup toolchain install "${RUST_CHANNEL}" --profile minimal \
+        --target aarch64-unknown-linux-gnu \
+    && /opt/cargo/bin/rustup default "${RUST_CHANNEL}"
+
+FROM --platform=linux/arm64 quay.io/fedora/fedora:${FEDORA_RELEASE}
+# What Ladybird's build instructions list for Fedora, VA-API's headers, and
+# what packaging uses (patchelf, objdump). Clang is here for its configuration
+# files, which the x64 Clang reads too, and for anything that calls it by its
+# plain name.
+RUN dnf -y install \
+        autoconf autoconf-archive automake binutils bzip2 ccache clang cmake curl \
+        diffutils file findutils gcc gcc-c++ git glslang gzip libdrm-devel \
+        liberation-sans-fonts libglvnd-devel libtool libva-devel lld make nasm \
+        ncurses-devel ninja-build patch patchelf perl-core perl-FindBin \
+        perl-IPC-Cmd perl-lib perl-Time-Piece pipewire-devel pkgconf-pkg-config \
+        pulseaudio-libs-devel python3 qt6-qtbase-devel qt6-qtpositioning-devel \
+        qt6-qttools-devel qt6-qtwayland-devel tar unzip which xcb-util-wm-devel \
+        xz zip zlib-ng-compat-static \
+    && dnf clean all
+
+COPY --from=x86 / /x86/
+# Where an x64 program's loader is looked for. Its libraries are found through
+# LD_LIBRARY_PATH; arm64 programs skip those, as they are for another machine.
+RUN ln -s /x86/usr/lib64/ld-linux-x86-64.so.2 /usr/lib64/ld-linux-x86-64.so.2
+ENV LD_LIBRARY_PATH=/x86/usr/lib64
+
+# Clang takes its target from the name it is run by, so these need no wrapper
+# (a shell script would itself be emulated, once per compile).
+RUN for tool in clang clang++; do \
+        ln -s /x86/usr/bin/clang /usr/local/bin/aarch64-redhat-linux-gnu-$tool; \
+    done \
+    && for tool in ld.lld llvm-ar llvm-nm llvm-objcopy llvm-ranlib llvm-strip clang-scan-deps; do \
+        ln -s /x86/usr/bin/$tool /usr/local/bin/$tool; \
+    done
+# The plain names, for what ignores CC and CXX.
+RUN printf '#!/bin/sh\nexec /usr/local/bin/aarch64-redhat-linux-gnu-clang "$@"\n' >/usr/local/bin/clang \
+    && printf '#!/bin/sh\nexec /usr/local/bin/aarch64-redhat-linux-gnu-clang++ "$@"\n' >/usr/local/bin/clang++ \
+    && ln -s clang /usr/local/bin/cc && ln -s clang++ /usr/local/bin/c++ \
+    && printf '#!/bin/sh\nexec /x86/usr/bin/clang --target=x86_64-redhat-linux-gnu --sysroot=/x86 "$@"\n' >/usr/local/bin/x86_64-host-cc \
+    && printf '#!/bin/sh\nexec /x86/usr/bin/clang++ --target=x86_64-redhat-linux-gnu --sysroot=/x86 "$@"\n' >/usr/local/bin/x86_64-host-c++ \
+    && chmod +x /usr/local/bin/clang /usr/local/bin/clang++ /usr/local/bin/x86_64-host-cc /usr/local/bin/x86_64-host-c++
+
+ENV CC=/usr/local/bin/aarch64-redhat-linux-gnu-clang \
+    CXX=/usr/local/bin/aarch64-redhat-linux-gnu-clang++ \
+    RUSTUP_HOME=/x86/opt/rustup \
+    PATH=/usr/local/bin:/x86/opt/cargo/bin:/usr/bin:/bin \
+    # Rust's host is x64: its build scripts and proc macros are x64 programs,
+    # compiled and linked with the x64 toolchain, and run natively.
+    CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=/usr/local/bin/x86_64-host-cc \
+    CC_x86_64_unknown_linux_gnu=/usr/local/bin/x86_64-host-cc \
+    CXX_x86_64_unknown_linux_gnu=/usr/local/bin/x86_64-host-c++ \
+    AR_x86_64_unknown_linux_gnu=/x86/usr/bin/llvm-ar \
+    # vcpkg has no tool binaries for arm64 Linux, and refuses to build there
+    # without being told to use the system's CMake and Ninja.
+    VCPKG_FORCE_SYSTEM_BINARIES=1 \
+    # Code for any arm64 phone or computer, not for whatever the host is.
+    LADYBIRD_BASELINE_CPU_TARGET=ON

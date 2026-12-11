@@ -3,13 +3,18 @@ import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:rubisco_browser/features/mobile/mobile_platform.dart';
 import 'package:rubisco_browser/features/windows/window_system.dart';
 import 'package:ladybird/ladybird.dart';
 
 bool get _isDesktopPlatform =>
-    Platform.isMacOS || Platform.isLinux || Platform.isWindows;
+    Platform.isMacOS ||
+    (Platform.isLinux && !isLinuxPhone) ||
+    Platform.isWindows;
 
-bool get _isMobilePlatform => Platform.isAndroid;
+// A Linux phone is one too: its app is already the whole screen, and its
+// compositor says nothing of full screen to wait for.
+bool get _isMobilePlatform => Platform.isAndroid || isLinuxPhone;
 
 // Reflects whether the page currently occupying a window is showing a DOM
 // Fullscreen API element (e.g. a <video>'s native fullscreen button, or
@@ -176,7 +181,8 @@ class BrowserFullscreenModeController extends Notifier<bool> {
       return;
     }
 
-    if (_isMobilePlatform) {
+    // Android's system bars and rotation; a Linux phone has neither to change.
+    if (Platform.isAndroid) {
       await SystemChrome.setEnabledSystemUIMode(
         enabled ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
       );

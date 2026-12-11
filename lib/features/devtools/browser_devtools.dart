@@ -9,12 +9,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ladybird/ladybird.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
+import 'package:rubisco_browser/features/mobile/mobile_platform.dart';
 import 'package:rubisco_browser/features/windows/browser_shell.dart';
 import 'package:rubisco_browser/features/windows/window_system.dart';
 
 /// The developer tools are a desktop tool: a phone has no room for them.
 bool get devToolsSupported =>
-    Platform.isMacOS || Platform.isLinux || Platform.isWindows;
+    Platform.isMacOS ||
+    (Platform.isLinux && !isLinuxPhone) ||
+    Platform.isWindows;
 
 /// What the tools need from this browser.
 class BrowserDevToolsHost implements DevToolsHost {

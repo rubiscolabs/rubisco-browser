@@ -18,13 +18,29 @@ To update Ladybird to a newer upstream commit, rebase `LADYBIRD_REF` in `third_p
 
 ## Native builds: compile locally, or use a prebuilt copy
 Compiling Ladybird and the engine takes hours. For macOS (Apple Silicon), iOS (arm64 devices),
-Android (arm64) and Linux (x64) a prebuilt copy of the native code can be used instead, which makes a build take minutes and
+Android (arm64) and Linux (x64 and arm64) a prebuilt copy of the native code can be used instead, which makes a build take minutes and
 needs no Rust, Ladybird checkout, or toolchain for Ladybird. (A Linux app still needs what any Flutter
 Linux app does, as the plugin is compiled with it.)
 
 The Linux copy is built on Ubuntu 24.04, so it needs a system at least as new (glibc 2.39): an older
 glibc cannot load it. Compiling where there is no Qt 6.10 or newer, as there, also has Ladybird build
 Qt, which takes longer and needs the X11 and Wayland development packages that CI installs.
+
+The arm64 Linux copy (`linux-arm64`, for arm64 phones and computers) comes from CI's arm64 runner
+on the same terms. An x64 Linux machine can also make one itself, which the next build there finds
+in the download cache:
+
+```sh
+packages/libbird/tool/build_linux_arm64.sh
+```
+
+It builds in an emulated arm64 Fedora container (podman, and QEMU's user-mode emulation) with x64
+compilers the host runs natively, so compiling is not slowed down by the emulation (a few hours
+the first time, as an x64 build). It builds the pinned
+Ladybird revision in a checkout of its own (under `~/.cache/libbird-native/linux-arm64-build`), and
+links against the Fedora release in `tool/linux_arm64/Containerfile`, so what it makes needs that
+release's glibc or newer. An arm64 app build is the Flutter half only, which Flutter does not
+cross-compile: run it on arm64, or emulated, with `LIBBIRD_NATIVE_MODE=prebuilt`.
 
 By default a build uses the copy CI made, and compiles only when there is none, saying so in a
 warning. `LIBBIRD_NATIVE_MODE` chooses otherwise:
@@ -80,7 +96,8 @@ What is in a copy:
   processes, the C++ runtime), plus Ladybird's assets and the SDL3 jar, unpacked into the
   Gradle build's `generated/` directory.
 - **Linux:** laid out like the app bundle (`lib/` with the engine and the libraries, `libexec/` with
-  the helper processes, `share/` with resources), unpacked into `cpp/build/LadybirdBundleLinux`.
+  the helper processes, `share/` with resources), unpacked into `cpp/build/LadybirdBundleLinux`
+  (`LadybirdBundleLinux-arm64` for arm64).
   Packaging it needs `patchelf`: Ladybird's build leaves paths into its own build tree in the
   libraries and helpers, which `libbird_native.sh relocate-linux` replaces with paths relative to each
   file. The Linux app workflow runs the same on the bundle it builds.

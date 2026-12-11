@@ -20,8 +20,11 @@
 #                                               fail if anything under <root>
 #                                               needs a newer glibc than the
 #                                               oldest system released for
+#                                               (LIBBIRD_LINUX_GLIBC_BASELINE
+#                                               names another)
 #
-# Platforms: macos-arm64, ios-arm64, android-arm64-v8a, linux-x64, windows-x64.
+# Platforms: macos-arm64, ios-arm64, android-arm64-v8a, linux-x64, linux-arm64,
+# windows-x64.
 #
 # The mode comes from, in this order:
 #   1. the LIBBIRD_NATIVE_MODE environment variable,
@@ -110,8 +113,8 @@ sha256_of_stdin() {
 
 validate_platform() {
   case "$1" in
-    macos-arm64 | ios-arm64 | android-arm64-v8a | linux-x64 | windows-x64) ;;
-    *) die "unknown platform '$1' (expected macos-arm64, ios-arm64, android-arm64-v8a, linux-x64 or windows-x64)" ;;
+    macos-arm64 | ios-arm64 | android-arm64-v8a | linux-x64 | linux-arm64 | windows-x64) ;;
+    *) die "unknown platform '$1' (expected macos-arm64, ios-arm64, android-arm64-v8a, linux-x64, linux-arm64 or windows-x64)" ;;
   esac
 }
 
@@ -286,7 +289,7 @@ required_entries() {
         "ladybirdHelperJniLibs/arm64-v8a/libladybird-render.so" \
         "ladybirdAssets/ladybird-assets.zip"
       ;;
-    linux-x64)
+    linux-x64 | linux-arm64)
       echo "lib/libengine.so libexec/ladybird-render libexec/ladybird-net share/Lagom"
       ;;
     windows-x64)
@@ -421,8 +424,10 @@ relocate_linux() {
   log "relocated ${#patched[@]} files under ${root}"
 }
 
-# What a release has to run on: Ubuntu 24.04 and newer.
-LINUX_GLIBC_BASELINE=2.39
+# What a release has to run on: Ubuntu 24.04 and newer. A copy built elsewhere
+# for one system (tool/build_linux_arm64.sh builds on the Fedora it is for)
+# names that system's glibc instead.
+LINUX_GLIBC_BASELINE="${LIBBIRD_LINUX_GLIBC_BASELINE:-2.39}"
 
 # Fails if a program or library under <root> needs a newer glibc than that, which
 # it does when built on a newer system.
@@ -465,9 +470,11 @@ package_ios_stage() {
 # rest comes from Ladybird's build tree, the same files linux/CMakeLists.txt
 # bundles after a local build.
 package_linux_stage() {
-  local build_dir="$1" stage="$2"
+  local platform="$1" build_dir="$2" stage="$3"
   local ladybird_dir="${LIBBIRD_LADYBIRD_DIR:-${PACKAGE_ROOT}/third_party/ladybird}"
   local release="${ladybird_dir}/Build/release"
+  local triplet=x64-linux-dynamic
+  [[ "${platform}" == linux-arm64 ]] && triplet=arm64-linux-dynamic
 
   [[ -f "${build_dir}/libengine.so" ]] || die "no libengine.so in ${build_dir}"
   [[ -d "${release}/libexec" ]] || die "no libexec in ${release}"
@@ -476,7 +483,7 @@ package_linux_stage() {
   mkdir -p "${stage}/lib"
   local dir library
   # Ladybird installs into lib or lib64, as the distribution does.
-  for dir in "${release}/lib" "${release}/lib64" "${release}/vcpkg_installed/x64-linux-dynamic/lib"; do
+  for dir in "${release}/lib" "${release}/lib64" "${release}/vcpkg_installed/${triplet}/lib"; do
     for library in "${dir}"/*.so*; do
       [[ -e "${library}" ]] || continue
       case "$(basename "${library}")" in
@@ -542,8 +549,8 @@ package_artifact() {
   if [[ "${platform}" != macos-arm64 ]]; then
     stage="$(mktemp -d)"
     TEMP_DIRS+=("${stage}")
-    if [[ "${platform}" == linux-x64 ]]; then
-      package_linux_stage "${source}" "${stage}"
+    if [[ "${platform}" == linux-x64 || "${platform}" == linux-arm64 ]]; then
+      package_linux_stage "${platform}" "${source}" "${stage}"
     elif [[ "${platform}" == windows-x64 ]]; then
       package_windows_stage "${source}" "${stage}"
     elif [[ "${platform}" == ios-arm64 ]]; then

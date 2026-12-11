@@ -8,6 +8,8 @@ import 'package:ladybird/ladybird.dart';
 import 'package:rubisco_browser/features/browser/shortcuts/browser_shortcuts.dart';
 import 'package:rubisco_browser/features/browser/shortcuts/run_browser_shortcut.dart';
 import 'package:rubisco_browser/features/devtools/browser_devtools.dart';
+import 'package:rubisco_browser/features/mobile/mobile_platform.dart';
+import 'package:rubisco_browser/features/router/controller.dart';
 import 'package:rubisco_browser/features/windows/window_system.dart';
 
 /// The browser's shortcuts, for a screen that fills a window with a page.
@@ -61,6 +63,9 @@ mixin WindowShortcuts<T extends ConsumerStatefulWidget> on ConsumerState<T> {
 
   bool _onHardwareKey(KeyEvent event) {
     if (event is KeyUpEvent) return false;
+    if (event.logicalKey == LogicalKeyboardKey.browserBack) {
+      return _onBackKey(event);
+    }
     // Before the others: some of these need no Command or Control.
     if (handleDevToolsShortcut(
       ref,
@@ -82,6 +87,32 @@ mixin WindowShortcuts<T extends ConsumerStatefulWidget> on ConsumerState<T> {
       return false;
     }
     return _run(shortcut);
+  }
+
+  // A keyboard's Back key (XF86Back), which is also what a Linux phone's back
+  // gesture sends. It is never the page's: the engine has no key code for it.
+  bool _onBackKey(KeyEvent event) {
+    if (event is KeyRepeatEvent) return true;
+    if (!ref
+        .read(windowSystemProvider)
+        .claimShortcut(shortcutWindowId, event)) {
+      return false;
+    }
+    if (usesMobileInterface) {
+      // What Android's back button does: put away what is over the page (a
+      // sheet, a menu, the address editor), else go back through the tab's
+      // history, else close a tab a page opened. The mobile screens' PopScopes
+      // decide which. Only leaving the app is left out, which on Android sends
+      // it to the background, and here would quit it.
+      unawaited(routerController.routerDelegate.popRoute());
+      return true;
+    }
+    return _run(
+      const BrowserShortcut(
+        LogicalKeyboardKey.browserBack,
+        BrowserCommand.goBack,
+      ),
+    );
   }
 
   void _onKeyThePageLeft(UnhandledPageKey key) {

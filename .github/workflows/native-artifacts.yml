@@ -1,7 +1,7 @@
 name: Native artifacts
 
 # Builds libbird's native code (Ladybird and the engine) for macOS, iOS, Android,
-# Linux and Windows and attaches it to the release `libbird-native-<fingerprint>`, where
+# Linux (x64 and arm64) and Windows and attaches it to the release `libbird-native-<fingerprint>`, where
 # LIBBIRD_NATIVE_MODE=prebuilt and =auto fetch it from instead of compiling it
 # (see "Native builds" in packages/libbird/README.md).
 #
@@ -32,7 +32,7 @@ on:
       platforms:
         description: Which platforms to build
         type: choice
-        options: [all, macos, ios, android, linux, windows]
+        options: [all, macos, ios, android, linux, linux-arm64, windows]
         default: all
       force:
         description: Rebuild a platform even if the release already has its artifact
@@ -69,11 +69,13 @@ jobs:
       ios_asset: ${{ steps.plan.outputs.ios_asset }}
       android_asset: ${{ steps.plan.outputs.android_asset }}
       linux_asset: ${{ steps.plan.outputs.linux_asset }}
+      linux_arm64_asset: ${{ steps.plan.outputs.linux_arm64_asset }}
       windows_asset: ${{ steps.plan.outputs.windows_asset }}
       build_macos: ${{ steps.plan.outputs.build_macos }}
       build_ios: ${{ steps.plan.outputs.build_ios }}
       build_android: ${{ steps.plan.outputs.build_android }}
       build_linux: ${{ steps.plan.outputs.build_linux }}
+      build_linux_arm64: ${{ steps.plan.outputs.build_linux_arm64 }}
       build_windows: ${{ steps.plan.outputs.build_windows }}
     steps:
       - uses: actions/checkout@v7.0.1
@@ -92,6 +94,7 @@ jobs:
           IOS_ASSET=$(bash "$NATIVE_TOOL" asset-name ios-arm64)
           ANDROID_ASSET=$(bash "$NATIVE_TOOL" asset-name android-arm64-v8a)
           LINUX_ASSET=$(bash "$NATIVE_TOOL" asset-name linux-x64)
+          LINUX_ARM64_ASSET=$(bash "$NATIVE_TOOL" asset-name linux-arm64)
           WINDOWS_ASSET=$(bash "$NATIVE_TOOL" asset-name windows-x64)
 
           # The assets the release has, if it exists yet.
@@ -112,6 +115,7 @@ jobs:
           BUILD_IOS=$(wanted ios "$IOS_ASSET")
           BUILD_ANDROID=$(wanted android "$ANDROID_ASSET")
           BUILD_LINUX=$(wanted linux "$LINUX_ASSET")
+          BUILD_LINUX_ARM64=$(wanted linux-arm64 "$LINUX_ARM64_ASSET")
           BUILD_WINDOWS=$(wanted windows "$WINDOWS_ASSET")
 
           {
@@ -121,11 +125,13 @@ jobs:
             echo "ios_asset=$IOS_ASSET"
             echo "android_asset=$ANDROID_ASSET"
             echo "linux_asset=$LINUX_ASSET"
+            echo "linux_arm64_asset=$LINUX_ARM64_ASSET"
             echo "windows_asset=$WINDOWS_ASSET"
             echo "build_macos=$BUILD_MACOS"
             echo "build_ios=$BUILD_IOS"
             echo "build_android=$BUILD_ANDROID"
             echo "build_linux=$BUILD_LINUX"
+            echo "build_linux_arm64=$BUILD_LINUX_ARM64"
             echo "build_windows=$BUILD_WINDOWS"
           } >> "$GITHUB_OUTPUT"
 
@@ -140,6 +146,7 @@ jobs:
             echo "| iOS arm64 | $BUILD_IOS |"
             echo "| Android arm64-v8a | $BUILD_ANDROID |"
             echo "| Linux x64 | $BUILD_LINUX |"
+            echo "| Linux arm64 | $BUILD_LINUX_ARM64 |"
             echo "| Windows x64 | $BUILD_WINDOWS |"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -764,6 +771,183 @@ jobs:
           archive: false
           if-no-files-found: error
 
+  # The same as the x64 job, on an arm64 runner: arm64 Linux phones and
+  # computers (Rubisco OS's OnePlus 6T). What differs is marked. Ubuntu 24.04
+  # for the same reason, the glibc baseline.
+  linux-arm64:
+    needs: plan
+    if: needs.plan.outputs.build_linux_arm64 == 'true'
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      actions: write # to delete superseded caches
+      contents: read
+    timeout-minutes: 360
+    env:
+      # A copy has to run on CPUs other than the runner's. Without this Ladybird
+      # builds for whatever it is run on (-march=native, -Ctarget-cpu=native).
+      LADYBIRD_BASELINE_CPU_TARGET: 'ON'
+      # vcpkg has no tool binaries for arm64 Linux, and refuses to build there
+      # without being told to use the system's CMake and Ninja. `ladybird.py
+      # vcpkg` sets it for itself only, and vcpkg also runs as Ladybird is
+      # configured.
+      VCPKG_FORCE_SYSTEM_BINARIES: '1'
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 3G
+    steps:
+      - uses: actions/checkout@v7.0.1
+
+      - name: Free up disk space
+        run: |
+          # The arm64 image has fewer of these.
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune --all --force || true
+          df -h /
+
+      # What Ladybird's own CI installs (Meta/Docker/ci), and patchelf for
+      # packaging. PipeWire (the camera service) and libva's headers (video
+      # through VA-API) are required on Linux.
+      - name: Install build dependencies
+        run: |
+          # Ubuntu 24.04 has no Clang 22 of its own.
+          curl -fsSL https://apt.llvm.org/llvm-snapshot.gpg.key \
+            | sudo tee /usr/share/keyrings/llvm-snapshot.asc >/dev/null
+          echo "deb [signed-by=/usr/share/keyrings/llvm-snapshot.asc] https://apt.llvm.org/noble/ llvm-toolchain-noble-22 main" \
+            | sudo tee /etc/apt/sources.list.d/llvm.list
+          sudo apt-get update
+          # CMake is the runner's, which is newer than the one in apt.
+          sudo apt-get install -y --no-install-recommends \
+            autoconf autoconf-archive automake build-essential ccache clang-22 \
+            curl dpkg-dev file fonts-liberation2 git glslang-tools \
+            libclang-rt-22-dev libdrm-dev libegl1-mesa-dev libgl1-mesa-dev \
+            libncurses-dev libpipewire-0.3-dev libpulse-dev libstdc++-14-dev \
+            libtool libva-dev libwayland-dev \
+            libxcb-icccm4-dev lld-22 llvm-22 nasm ninja-build patchelf pkg-config \
+            python3 python3-venv tar unzip xz-utils zip \
+            libatspi2.0-dev libegl-dev libglu1-mesa-dev libudev-dev \
+            libvulkan-dev libx11-xcb-dev libxcb-cursor-dev libxcb-image0-dev \
+            libxcb-keysyms1-dev libxcb-randr0-dev libxcb-render-util0-dev \
+            libxcb-shape0-dev libxcb-sync-dev libxcb-util-dev \
+            libxcb-xfixes0-dev libxcb-xinput-dev libxcb-xkb-dev libxi-dev \
+            libxkbcommon-dev libxkbcommon-x11-dev libxrender-dev wayland-protocols
+          for tool in clang clang++ ld.lld; do
+            sudo update-alternatives --install "/usr/bin/$tool" "$tool" "/usr/bin/$tool-22" 100
+            sudo update-alternatives --set "$tool" "/usr/bin/$tool-22"
+          done
+          sudo update-alternatives --install /usr/bin/cc cc /usr/bin/clang-22 100
+          sudo update-alternatives --install /usr/bin/c++ c++ /usr/bin/clang++-22 100
+          sudo update-alternatives --set cc /usr/bin/clang-22
+          sudo update-alternatives --set c++ /usr/bin/clang++-22
+          clang --version | grep 'version 22'
+
+      # Before restoring caches: one goes inside the checkout, which can only be
+      # cloned into while it is empty.
+      - name: Fetch Ladybird source
+        run: bash packages/libbird/tool/ensure_ladybird_source.sh
+
+      - name: Install Rust toolchain pinned by Ladybird
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: |
+          CHANNEL=$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)
+          rustup toolchain install "$CHANNEL" --profile minimal
+          rustup default "$CHANNEL"
+          cargo --version
+
+      - name: Restore caches
+        uses: actions/cache/restore@v6
+        id: cache
+        with:
+          path: |
+            .ccache
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: native-linux2404-arm64-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
+          restore-keys: |
+            native-linux2404-arm64-${{ hashFiles('packages/libbird/third_party/ladybird.version') }}-
+            native-linux2404-arm64-
+
+      # What `ladybird.py build` writes on arm64 Linux for the vcpkg triplets to
+      # read: the system's pkg-config, and no gn of the system's.
+      - name: Bootstrap vcpkg
+        working-directory: ${{ env.LADYBIRD_DIR }}
+        run: |
+          ./Meta/ladybird.py vcpkg --preset Release
+          printf 'set(PKGCONFIG %s)\nset(GN )\n\n' "$(command -v pkg-config)" > Meta/CMake/vcpkg/user-variables.cmake
+
+      # What the Linux plugin's add_subdirectory(../cpp) does in an app build,
+      # in two steps: configuring cpp/CMakeLists.txt drives Ladybird's own
+      # build, and building then links the engine.
+      - name: Build Ladybird
+        run: >-
+          cmake -S packages/libbird/cpp -B packages/libbird/cpp/build -G Ninja
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
+
+      # The engine's CMake file names the x64 vcpkg triplet on Linux. Rather
+      # than change it, which changes the fingerprint every copy is looked up by,
+      # it is shown the arm64 one under that name, and configured again to see
+      # it (Ladybird's own steps find nothing left to do).
+      - name: Build the engine
+        run: |
+          ln -sfn arm64-linux-dynamic "$LADYBIRD_DIR/Build/release/vcpkg_installed/x64-linux-dynamic"
+          cmake -S packages/libbird/cpp -B packages/libbird/cpp/build
+          cmake --build packages/libbird/cpp/build
+
+      - name: Look for a newer run's cache
+        if: always()
+        id: newer
+        uses: ./.github/actions/newer-cache
+        with:
+          prefix: native-linux2404-arm64-
+
+      - name: Save caches
+        if: always() && steps.cache.outputs.cache-hit != 'true' && steps.newer.outputs.exists != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            .ccache
+            ${{ env.LADYBIRD_DIR }}/Build/caches
+            ~/.cargo/registry
+          key: native-linux2404-arm64-${{ needs.plan.outputs.fingerprint }}-${{ github.run_id }}
+
+      - uses: ./.github/actions/prune-caches
+        with:
+          prefix: native-linux2404-arm64-
+
+      - name: Upload native build logs
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-build-logs-linux-arm64
+          path: |
+            ${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/*.log
+            !${{ env.LADYBIRD_DIR }}/Build/release/vcpkg-deps/**/patch-*.log
+            ${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/*.log
+            !${{ env.LADYBIRD_DIR }}/Build/vcpkg-release/buildtrees/**/patch-*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Package
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          ARCHIVE=$(bash "$NATIVE_TOOL" package linux-arm64 packages/libbird/cpp/build dist)
+          test "$(basename "$ARCHIVE")" = "${{ needs.plan.outputs.linux_arm64_asset }}"
+          ls -lh dist
+
+      # Each file as it is, so that nothing is zipped around the tarball. Their
+      # names begin with libbird-native-, which is what the publish job asks for.
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.tar.gz
+          archive: false
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          path: dist/*.sha256
+          archive: false
+          if-no-files-found: error
+
   windows:
     needs: plan
     if: needs.plan.outputs.build_windows == 'true'
@@ -956,8 +1140,8 @@ jobs:
   # if need be. A platform that failed does not hold back one that did: lookups
   # are per platform, so a release with only one of them is a fine release.
   publish:
-    needs: [plan, macos, ios, android, linux, windows]
-    if: ${{ !cancelled() && (needs.macos.result == 'success' || needs.ios.result == 'success' || needs.android.result == 'success' || needs.linux.result == 'success' || needs.windows.result == 'success') }}
+    needs: [plan, macos, ios, android, linux, linux-arm64, windows]
+    if: ${{ !cancelled() && (needs.macos.result == 'success' || needs.ios.result == 'success' || needs.android.result == 'success' || needs.linux.result == 'success' || needs['linux-arm64'].result == 'success' || needs.windows.result == 'success') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
