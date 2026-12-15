@@ -1775,10 +1775,8 @@ public:
   void add_text_edit_actions(JsonArray &items, bool is_editable,
                              bool has_selected_text) {
     if (is_editable) {
-      add_action(items, "Cut"sv, [this] {
-        cut_selected_text()->when_resolved(
-            [](ByteString text) { copy_text_to_clipboard(text); });
-      });
+      // The page cuts, and writes the clipboard through the application.
+      add_action(items, "Cut"sv, [this] { cut_selection(); });
     }
     if (is_editable || has_selected_text) {
       add_action(items, "Copy"sv, [this] {
@@ -2598,7 +2596,8 @@ public:
         callback(m_view_id, payload);
     };
 
-    on_favicon_change = [this](Optional<Gfx::Bitmap const &> favicon) {
+    on_favicon_change = [this](Optional<Gfx::Bitmap const &> favicon,
+                               Optional<URL::URL const &>) {
       // The view no longer hashes favicons itself, so the engine does it here:
       // the history store is keyed by that hash, and the embedder asks for it to
       // attach a favicon to a bookmark.
@@ -3325,11 +3324,12 @@ public:
           });
     };
 
-    on_request_select_dropdown = [this](Gfx::IntPoint position,
+    on_request_select_dropdown = [this](u64 request_id, Gfx::IntPoint position,
                                         i32 minimum_width,
+                                        float item_font_size,
                                         Vector<Web::HTML::SelectItem> items) {
       if (!g_page_prompt_callback) {
-        select_dropdown_closed({});
+        select_dropdown_closed(request_id, {});
         return;
       }
       JsonObject prompt;
@@ -3339,10 +3339,12 @@ public:
       prompt.set("x"sv, position.x());
       prompt.set("y"sv, position.y());
       prompt.set("minWidth"sv, minimum_width);
+      prompt.set("itemFontSize"sv, item_font_size);
       prompt.set("items"sv, select_items_json(items));
       show_page_prompt(m_view_id, move(prompt),
-                       [this](JsonObject const &answer) {
-                         select_dropdown_closed(answer.get_u32("id"sv));
+                       [this, request_id](JsonObject const &answer) {
+                         select_dropdown_closed(request_id,
+                                                answer.get_u32("id"sv));
                          return true;
                        });
     };
@@ -3849,7 +3851,8 @@ public:
 
   virtual Optional<WebView::ViewImplementation &>
   open_blank_new_tab(Web::HTML::ActivateTab activate_tab,
-                     WebView::ViewImplementation const * = nullptr) const override {
+                     WebView::ViewImplementation const * = nullptr,
+                     MayBePrivate = MayBePrivate::Yes) const override {
     int const new_view_id = create_blank_web_view();
     auto it = g_web_views.find(new_view_id);
     if (it == g_web_views.end())
@@ -5316,9 +5319,9 @@ void copy_selection(int view_id) {
     auto it = g_web_views.find(view_id);
     if (it == g_web_views.end())
       return;
-    WebView::Application::the().insert_clipboard_entry(
-        Web::Clipboard::SystemClipboardRepresentation {
-            MUST(String::from_utf8("text/plain"sv)), text });
+    WebView::Application::the().insert_clipboard_item(
+        Web::Clipboard::SystemClipboardItem {
+            { { MUST(String::from_utf8("text/plain"sv)), text } } });
   });
 }
 
