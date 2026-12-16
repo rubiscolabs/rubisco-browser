@@ -78,6 +78,13 @@ add_library(${PLUGIN_NAME} SHARED
 
 file(MAKE_DIRECTORY "${LADYBIRD_ANDROID_ASSETS_DIR}")
 
+# Ladybird leaves the optimizing JavaScript JIT off on Android, where an app may
+# map executable memory. Forced, since a build directory configured before this
+# has the option cached as OFF.
+if (ANDROID_ABI STREQUAL "arm64-v8a")
+    set(ENABLE_JS_JIT ON CACHE BOOL "Enable the optimizing JIT for JavaScript" FORCE)
+endif()
+
 add_subdirectory("${LADYBIRD_DIR}" "${LADYBIRD_BINARY_DIR}")
 
 # Android packages native code from an ABI-named jniLibs directory, and the
