@@ -1,36 +1,26 @@
-import 'dart:io';
-
 import 'package:bird_core/bird_core.dart';
-import 'package:bird_extensions/bird_extensions.dart';
 import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ladybird/ladybird.dart';
+import 'package:rubisco_browser/features/extensions/extension_icon_image.dart';
 import 'package:rubisco_browser/features/windows/window_scope.dart';
 import 'package:rubisco_browser/features/windows/window_system.dart';
 
 /// What the toolbar's own buttons and the extensions menu share.
 
-/// Does what pressing an extension's button does. Returns whether that is to
-/// show its popup, which is the caller's to do; otherwise the extension has
-/// been told of the press.
-bool pressExtensionAction(
-  WidgetRef ref,
-  ExtensionService service,
-  InstalledExtension extension,
-) {
-  final bridge = ref.read(browserBridgeProvider);
-  final tabId = bridge?.activeTabId;
-  final state = service.actions.stateFor(extension.uuid, tabId: tabId);
-  if (!(state.enabled ?? true)) return false;
-  if (state.popup?.isNotEmpty ?? false) return true;
+/// The tab the extensions' buttons are for: the one showing in the window the
+/// user is in.
+int? activeViewId(WidgetRef ref) =>
+    ref.read(browserSessionProvider).focusedTabId;
 
-  final tab = tabId == null ? null : bridge?.tab(tabId);
-  ActionApi.notifyClicked(
-    service.host,
-    extension,
-    tab?.toJson(includeIdentity: true) ?? {'id': tabId ?? -1},
-  );
-  return false;
+/// Does what pressing an extension's button does: the engine opens its popup,
+/// which is then shown, or tells the extension.
+void pressExtensionAction(WidgetRef ref, ExtensionAction action) {
+  final viewId = activeViewId(ref);
+  if (viewId == null) return;
+  if (!action.stateFor(viewId).enabled) return;
+  LadybirdExtensions.instance.clickAction(viewId, action.extensionId);
 }
 
 /// Whether this widget's window is the one to answer something the whole app
@@ -44,24 +34,16 @@ bool isToolbarOfKeyWindow(BuildContext context, WidgetRef ref) {
 
 /// An extension's button icon, as it set it, with its badge.
 class ExtensionActionIcon extends StatelessWidget {
-  const ExtensionActionIcon({
-    required this.service,
-    required this.extension,
-    required this.state,
-    super.key,
-  });
+  const ExtensionActionIcon({required this.state, super.key});
 
-  final ExtensionService service;
-  final InstalledExtension extension;
-  final ActionState state;
+  final ExtensionActionState state;
 
   @override
   Widget build(BuildContext context) {
     const fallback = BirdIcon(BirdGlyph.extension, size: 17);
-    final iconPath = state.iconPath;
-    final badge = state.badgeText ?? '';
+    final badge = state.badgeText;
     final badgeColor = state.badgeBackground;
-    final background = badgeColor == null
+    final background = badgeColor == null || badgeColor.length < 4
         ? null
         : Color.fromARGB(
             badgeColor[3],
@@ -80,17 +62,12 @@ class ExtensionActionIcon extends StatelessWidget {
                 ? const Color(0xFF000000)
                 : const Color(0xFFFFFFFF)),
       child: Opacity(
-        opacity: (state.enabled ?? true) ? 1 : 0.4,
-        child: iconPath == null
-            ? fallback
-            : Image.file(
-                File(
-                  '${service.registry.directoryFor(extension).path}/$iconPath',
-                ),
-                width: 18,
-                height: 18,
-                errorBuilder: (_, _, _) => fallback,
-              ),
+        opacity: state.enabled ? 1 : 0.4,
+        child: ExtensionIconImage(
+          icon: state.icon,
+          size: 18,
+          fallback: fallback,
+        ),
       ),
     );
   }

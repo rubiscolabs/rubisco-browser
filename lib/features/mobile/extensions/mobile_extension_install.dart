@@ -1,5 +1,6 @@
 import 'package:bird_core/bird_core.dart';
 import 'package:bird_extensions/bird_extensions.dart';
+import 'package:ladybird/ladybird.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rubisco_browser/features/mobile/theme/mobile_theme.dart';
 
@@ -21,96 +22,96 @@ bool isAddonPage(String url) {
 String describeExtensionError(Object error) => switch (error) {
   AmoInputException(:final message) => message,
   AmoException(:final message) => message,
-  InstallException(:final message) => message,
   FetchException(:final message) => message,
   _ => '$error',
 };
 
-/// Adds the add-on [input] names, a link or a name, once the user agrees to
-/// what it asks for. Returns null where they do not.
-Future<ExtensionOutcome?> addExtension(
-  BuildContext context,
+/// Gets the add-on [input] names, a link or a name, which the engine then asks
+/// the user about.
+Future<ExtensionOutcome> addExtension(
   ExtensionService service,
   String input,
 ) async {
   try {
-    final result = await service.installFromAmo(
-      input,
-      onPrompt: (prompt) async =>
-          context.mounted && await showMobileInstallPrompt(context, prompt),
-    );
-    return (message: 'Added ${result.extension.name}', failed: false);
-  } on InstallCancelled {
-    return null;
+    final name = await service.installFromAmo(input);
+    return (message: 'Got $name', failed: false);
   } on Object catch (error) {
     return (message: describeExtensionError(error), failed: true);
   }
 }
 
-/// Asks whether to add or update an extension, showing what it asks for.
-Future<bool> showMobileInstallPrompt(
+Widget _groups(
   BuildContext context,
-  InstallPrompt prompt,
-) async {
+  List<ExtensionPermissionGroup> groups,
+  TextStyle body,
+) => Column(
+  crossAxisAlignment: CrossAxisAlignment.start,
+  children: [
+    for (final group in groups) ...[
+      if (group.heading.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 2),
+          child: Text(
+            group.heading,
+            style: body.copyWith(fontWeight: FontWeight.w600),
+          ),
+        ),
+      for (final line in group.lines)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('•  ', style: body),
+              Expanded(child: Text(line, style: body)),
+            ],
+          ),
+        ),
+    ],
+  ],
+);
+
+Future<bool> _ask(
+  BuildContext context, {
+  required String title,
+  required List<String> lines,
+  required List<ExtensionPermissionGroup> groups,
+  required List<String> warnings,
+  required String accept,
+  String? keptIntro,
+  List<ExtensionPermissionGroup> keptGroups = const [],
+}) async {
   final approved = await showDialog<bool>(
     context: context,
     builder: (context) {
       final colors = context.mobile;
-      final permissions = prompt.permissions;
       final body = TextStyle(fontSize: 14.5, height: 1.4, color: colors.text);
       final quiet = TextStyle(
         fontSize: 13,
         height: 1.4,
         color: colors.textSecondary,
       );
-      final description = prompt.description ?? '';
-
       return AlertDialog(
         icon: const Icon(Icons.extension_rounded),
-        title: Text('${prompt.isUpdate ? 'Update' : 'Add'} ${prompt.name}?'),
+        title: Text(title),
         scrollable: true,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (description.isNotEmpty) ...[
-              Text(description, style: body),
-              const SizedBox(height: 12),
-            ],
-            if (permissions.isEmpty)
-              Text(
-                prompt.isUpdate
-                    ? 'This update asks for nothing new.'
-                    : 'It does not ask for any special permissions.',
-                style: body,
-              )
-            else ...[
-              Text(
-                prompt.isUpdate ? 'New permissions:' : 'It asks to:',
-                style: body.copyWith(fontWeight: FontWeight.w600),
-              ),
-              const SizedBox(height: 6),
-              for (final line in permissions.lines)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text('•  ', style: body),
-                      Expanded(child: Text(line, style: body)),
-                    ],
-                  ),
-                ),
-            ],
-            for (final line in permissions.dataCollectionLines) ...[
+            for (final line in lines.where((line) => line.isNotEmpty)) ...[
+              Text(line, style: body),
               const SizedBox(height: 8),
-              Text(line, style: quiet),
             ],
-            const SizedBox(height: 12),
-            Text(
-              'Only add extensions from developers you trust.',
-              style: quiet,
-            ),
+            if (groups.isNotEmpty) _groups(context, groups, body),
+            if (keptIntro != null && keptGroups.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Text(keptIntro, style: quiet),
+              _groups(context, keptGroups, body),
+            ],
+            for (final warning in warnings.where(
+              (text) => text.isNotEmpty,
+            )) ...[const SizedBox(height: 8), Text(warning, style: quiet)],
           ],
         ),
         actions: [
@@ -120,7 +121,7 @@ Future<bool> showMobileInstallPrompt(
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: Text(prompt.isUpdate ? 'Update' : 'Add'),
+            child: Text(accept),
           ),
         ],
       );
@@ -128,3 +129,56 @@ Future<bool> showMobileInstallPrompt(
   );
   return approved ?? false;
 }
+
+/// Asks whether to add or update an extension, showing what it asks for.
+Future<bool> showMobileInstallPrompt(
+  BuildContext context,
+  ExtensionInstallPrompt prompt,
+) => _ask(
+  context,
+  title: prompt.title,
+  lines: [if (prompt.versionLine.isNotEmpty) prompt.versionLine, prompt.intro],
+  groups: prompt.groups,
+  keptIntro: prompt.keptIntro,
+  keptGroups: prompt.keptGroups,
+  warnings: [
+    if (prompt.replacesFolderCopy)
+      'This replaces a copy loaded from a folder, and deletes its data.',
+    if (!prompt.isSigned) 'It is not signed by Mozilla.',
+    prompt.notice,
+  ],
+  accept: prompt.isUpdate ? 'Update' : 'Add',
+);
+
+/// Asks whether an extension may have more than it started with.
+Future<bool> showMobilePermissionPrompt(
+  BuildContext context,
+  ExtensionPermissionPrompt prompt,
+) => _ask(
+  context,
+  title: prompt.title,
+  lines: [prompt.intro],
+  groups: prompt.groups,
+  warnings: const [],
+  accept: 'Allow',
+);
+
+/// Tells the user how an install went.
+Future<void> showMobileExtensionNotice(
+  BuildContext context,
+  String title,
+  String text,
+) => showDialog<void>(
+  context: context,
+  builder: (context) => AlertDialog(
+    icon: const Icon(Icons.extension_rounded),
+    title: Text(title),
+    content: Text(text),
+    actions: [
+      FilledButton(
+        onPressed: () => Navigator.of(context).pop(),
+        child: const Text('OK'),
+      ),
+    ],
+  ),
+);

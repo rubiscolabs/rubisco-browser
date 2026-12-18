@@ -1,8 +1,7 @@
 name: bird_extensions
 description: >-
-  WebExtensions support for FlutterBird: AMO install pipeline, manifest model,
-  permissions and the extension registry. Pure Dart so it can be tested
-  without the engine.
+  Finds extensions on addons.mozilla.org and downloads them, for Ladybird to
+  install. Pure Dart so it can be tested without the engine.
 version: 0.0.1
 publish_to: none
 
@@ -11,7 +10,6 @@ environment:
 
 dependencies:
   crypto: ^3.0.6
-  path: ^1.9.0
 
 dev_dependencies:
   lints: ^6.0.0

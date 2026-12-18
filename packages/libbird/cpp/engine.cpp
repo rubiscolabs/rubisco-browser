@@ -84,7 +84,14 @@
 #include <LibWebView/BrowsingSession.h>
 #include <LibWebView/CanonicalTraversable.h>
 #include <LibWebView/ContextMenuRequest.h>
-#include <LibWebView/ExtensionBridge.h>
+#include <LibWebView/Extension.h>
+#include <LibWebView/ExtensionActions.h>
+#include <LibWebView/ExtensionMenus.h>
+#include <LibWebView/ExtensionPopup.h>
+#include <LibWebView/ExtensionRegistry.h>
+#include <LibWebView/ExtensionSidebar.h>
+#include <LibWebView/ExtensionTabs.h>
+#include <LibWebView/ExtensionToolbarIcons.h>
 #include <LibWebView/FaviconStore.h>
 #include <LibWebView/FileDownloader.h>
 #include <LibWebView/HistoryDebug.h>
@@ -1208,7 +1215,10 @@ JsonArray select_items_json(Vector<Web::HTML::SelectItem> const &items) {
           JsonObject object;
           object.set("type"sv, "separator"sv);
           result.must_append(move(object));
-        });
+        },
+        // A <datalist> suggestion belongs to the suggestions of an input, which
+        // this dropdown is not; the app does not offer them yet.
+        [&](Web::HTML::DataListSuggestion const &) {});
   }
   return result;
 }
@@ -2020,6 +2030,55 @@ public:
     return items;
   }
 
+  // What extensions add to the menu: their items, after the browser's. An item
+  // under another shows after it as "Parent > Item", as the menu has no
+  // submenus.
+  void add_extension_items(JsonArray &items,
+                           WebView::ContextMenuRequest const &request) {
+    auto const many_extensions = request.extension_menus.size() > 1;
+    for (auto const &menu : request.extension_menus) {
+      if (menu.items.is_empty())
+        continue;
+      add_separator(items);
+      struct Entry {
+        String title;
+        Optional<u64> parent;
+      };
+      HashMap<u64, Entry> by_id;
+      for (auto const &entry : menu.items)
+        by_id.set(entry.id, {entry.title, entry.parent_id});
+      for (auto const &entry : menu.items) {
+        if (entry.type == "separator"sv) {
+          add_separator(items);
+          continue;
+        }
+        String title = entry.title;
+        auto parent = entry.parent_id;
+        // The chain is as long as the items are many, however it is built.
+        for (size_t depth = 0; parent.has_value() && depth < menu.items.size();
+             ++depth) {
+          auto found = by_id.get(*parent);
+          if (!found.has_value())
+            break;
+          title = MUST(String::formatted("{} > {}", found->title, title));
+          parent = found->parent;
+        }
+        if (many_extensions)
+          title = MUST(String::formatted("{}: {}", menu.extension_name, title));
+        auto item_id = entry.id;
+        auto activate = [this, item_id] {
+          WebView::ExtensionMenus::click(*this, item_id, 0);
+        };
+        if (entry.type == "checkbox"sv || entry.type == "radio"sv)
+          add_checkable_action(items, title.bytes_as_string_view(),
+                               entry.checked, move(activate), entry.enabled);
+        else
+          add_action(items, title.bytes_as_string_view(), move(activate),
+                     entry.enabled);
+      }
+    }
+  }
+
   JsonArray create_context_menu(WebView::ContextMenuRequest const &request) {
     switch (request.kind) {
     case WebView::ContextMenuKind::Page:
@@ -2090,7 +2149,9 @@ public:
       menu.set("type"sv, context_menu_type(request));
       menu.set("x"sv, request.widget_position.x());
       menu.set("y"sv, request.widget_position.y());
-      menu.set("items"sv, JsonValue(create_context_menu(request)));
+      auto menu_items = create_context_menu(request);
+      add_extension_items(menu_items, request);
+      menu.set("items"sv, JsonValue(move(menu_items)));
       describe_context_menu_target(menu, request);
 
       auto serialized = JsonValue(move(menu)).serialized();
@@ -2317,6 +2378,15 @@ public:
   // signals. Mirrors what the Qt frontend's Tab does with initialize_tab(),
   // which is how Ladybird 2026-10 set up views (replacing the old
   // initialize_client()).
+  // The view of an extension's popup: part of the tab it was opened from, as a
+  // Picture-in-Picture window is, and sized to fit its page.
+  void start_extension_popup_tab(WebView::ViewImplementation &owner) {
+    m_is_extension_popup = true;
+    set_owner_view(owner);
+    MUST(initialize_tab(Web::HTML::VisibilityState::Visible));
+    attach_signals();
+  }
+
   void start_tab() {
     // With no traversable to adopt, initialize_tab() asks the application for a
     // page of its own, which launches WebContent for it (or reuses a spare one).
@@ -3324,14 +3394,20 @@ public:
           });
     };
 
-    on_request_select_dropdown = [this](u64 request_id, Gfx::IntPoint position,
-                                        i32 minimum_width,
+    on_request_select_dropdown = [this](u64 request_id,
+                                        Gfx::IntRect select_rect,
                                         float item_font_size,
                                         Vector<Web::HTML::SelectItem> items) {
-      if (!g_page_prompt_callback) {
+      // The suggestions of a <datalist> come the same way; the app has no
+      // popup for them yet, so the page hears that none was chosen.
+      if (!g_page_prompt_callback ||
+          (!items.is_empty() &&
+           items.first().has<Web::HTML::DataListSuggestion>())) {
         select_dropdown_closed(request_id, {});
         return;
       }
+      auto position = select_rect.bottom_left();
+      auto minimum_width = select_rect.width();
       JsonObject prompt;
       prompt.set("kind"sv, "select"sv);
       // In device pixels from the top left of the page, as everything the
@@ -3356,7 +3432,9 @@ public:
       }
       JsonObject prompt;
       prompt.set("kind"sv, "color"sv);
-      prompt.set("color"sv, current_color.to_string_without_alpha());
+      prompt.set("color"sv, MUST(String::formatted(
+                                "#{:02x}{:02x}{:02x}", current_color.red(),
+                                current_color.green(), current_color.blue())));
       show_page_prompt(
           m_view_id, move(prompt), [this](JsonObject const &answer) {
             Optional<Color> color;
@@ -3745,6 +3823,497 @@ create_flutter_picture_in_picture_window(WebView::WebContentPage &requesting_pag
   return window;
 }
 
+// ---------------------------------------------------------------------------
+// WebExtensions. The extension runtime is Ladybird's own: the application
+// loads and runs the extensions, and this is the embedder's half of it -- what
+// Ladybird's Qt and Hub UIs do. Flutter gets one stream of JSON events and
+// answers with one JSON command.
+// ---------------------------------------------------------------------------
+
+namespace flutter_extensions {
+
+ExtensionEventCallback g_event_callback = nullptr;
+
+void emit(JsonObject event) {
+  if (!g_event_callback)
+    return;
+  auto bytes = JsonValue(move(event)).serialized().to_byte_string();
+  g_event_callback(strdup(bytes.characters()));
+}
+
+// The embedder names a tab by the ID this engine handed out, Ladybird by its own.
+int embedder_view_id_for(Optional<u64> view_id) {
+  if (!view_id.has_value())
+    return -1;
+  for (auto const &entry : g_web_views) {
+    if (entry.second->view_id() == *view_id)
+      return entry.first;
+  }
+  return -1;
+}
+
+FlutterViewImpl *view_of_embedder_id(u64 embedder_view_id) {
+  auto it = g_web_views.find(static_cast<int>(embedder_view_id));
+  return it == g_web_views.end() ? nullptr : it->second.ptr();
+}
+
+JsonArray groups_json(Vector<WebView::ExtensionPermissionGroup> const &groups) {
+  JsonArray result;
+  for (auto const &group : groups) {
+    JsonObject object;
+    object.set("heading"sv, group.heading);
+    JsonArray lines;
+    for (auto const &line : group.lines)
+      lines.must_append(line);
+    object.set("lines"sv, move(lines));
+    result.must_append(move(object));
+  }
+  return result;
+}
+
+JsonValue color_json(Optional<Array<u8, 4>> const &rgba) {
+  if (!rgba.has_value())
+    return JsonValue {};
+  JsonArray array;
+  for (auto channel : *rgba)
+    array.must_append(static_cast<int>(channel));
+  return array;
+}
+
+// The pixels of a bitmap as base64 RGBA, which Flutter draws as it is.
+JsonValue icon_json(Optional<Gfx::ShareableBitmap> const &icon) {
+  if (!icon.has_value() || !icon->is_valid())
+    return JsonValue {};
+  auto bitmap = icon->bitmap();
+  if (!bitmap)
+    return JsonValue {};
+  auto width = bitmap->width();
+  auto height = bitmap->height();
+  ByteBuffer rgba;
+  if (rgba.try_resize(static_cast<size_t>(width) * height * 4).is_error())
+    return JsonValue {};
+  auto swap_red_and_blue = bitmap->format() == Gfx::BitmapFormat::BGRA8888 ||
+                           bitmap->format() == Gfx::BitmapFormat::BGRx8888;
+  for (int y = 0; y < height; ++y) {
+    auto const *row = bitmap->scanline_u8(y);
+    auto *out = rgba.data() + static_cast<size_t>(y) * width * 4;
+    for (int x = 0; x < width; ++x) {
+      out[x * 4 + 0] = row[x * 4 + (swap_red_and_blue ? 2 : 0)];
+      out[x * 4 + 1] = row[x * 4 + 1];
+      out[x * 4 + 2] = row[x * 4 + (swap_red_and_blue ? 0 : 2)];
+      out[x * 4 + 3] = row[x * 4 + 3];
+    }
+  }
+  auto encoded = MUST(encode_base64(rgba.bytes()));
+  JsonObject object;
+  object.set("width"sv, width);
+  object.set("height"sv, height);
+  object.set("rgba"sv, encoded);
+  return object;
+}
+
+WebView::ExtensionToolbarIcons &toolbar_icons();
+WebView::ExtensionToolbarIcons &sidebar_icons();
+HashMap<u64, Gfx::ShareableBitmap> &action_icons_in_use();
+
+void send_actions();
+
+WebView::ExtensionToolbarIcons &toolbar_icons() {
+  static NeverDestroyed<WebView::ExtensionToolbarIcons> icons {
+      [] { send_actions(); }};
+  return *icons;
+}
+
+WebView::ExtensionToolbarIcons &sidebar_icons() {
+  static NeverDestroyed<WebView::ExtensionToolbarIcons> icons {
+      [] { send_actions(); }};
+  return *icons;
+}
+
+HashMap<u64, Gfx::ShareableBitmap> &action_icons_in_use() {
+  static NeverDestroyed<HashMap<u64, Gfx::ShareableBitmap>> icons;
+  return *icons;
+}
+
+// The icon a toolbar button shows: the one its extension set, as pixels, or the
+// manifest's, once it is decoded.
+Optional<Gfx::ShareableBitmap> action_icon(
+    WebView::Extension const &extension,
+    WebView::ExtensionActionState const &state,
+    HashMap<u64, Gfx::ShareableBitmap> &icons_in_use) {
+  if (state.icon_serial == 0)
+    return toolbar_icons().icon_of(extension);
+  if (auto icon = icons_in_use.get(state.icon_serial); icon.has_value())
+    return *icon;
+  Optional<Gfx::ShareableBitmap> icon;
+  if (auto kept = action_icons_in_use().get(state.icon_serial); kept.has_value())
+    icon = *kept;
+  if (!icon.has_value()) {
+    auto size = Gfx::IntSize {static_cast<int>(state.icon_width),
+                              static_cast<int>(state.icon_height)};
+    auto bitmap = Gfx::Bitmap::create_shareable(
+        Gfx::BitmapFormat::RGBA8888, Gfx::AlphaType::Unpremultiplied, size);
+    if (bitmap.is_error() ||
+        state.icon_rgba.size() !=
+            static_cast<size_t>(size.width()) * size.height() * 4)
+      return toolbar_icons().icon_of(extension);
+    for (int y = 0; y < size.height(); ++y)
+      memcpy(bitmap.value()->scanline_u8(y),
+             state.icon_rgba.offset_pointer(y * size.width() * 4),
+             size.width() * 4);
+    icon = bitmap.value()->to_shareable_bitmap();
+  }
+  icons_in_use.set(state.icon_serial, *icon);
+  return icon;
+}
+
+JsonObject action_state_json(WebView::Extension &extension,
+                             Optional<u64> tab_id, bool sidebar,
+                             HashMap<u64, Gfx::ShareableBitmap> &icons_in_use,
+                             bool &exists) {
+  exists = false;
+  auto state = extension.toolbar_state(tab_id, sidebar);
+  if (!state.has_value())
+    return {};
+  exists = true;
+  JsonObject object;
+  object.set("title"sv, state->title);
+  object.set("badgeText"sv, state->badge_text);
+  object.set("badgeBackground"sv, color_json(state->badge_background_color));
+  object.set("badgeColor"sv, color_json(state->badge_text_color));
+  object.set("enabled"sv, state->enabled);
+  object.set("icon"sv,
+             icon_json(sidebar && !state->icon_serial
+                           ? sidebar_icons().icon_of(extension, true)
+                           : action_icon(extension, *state, icons_in_use)));
+  return object;
+}
+
+// What the toolbar shows, for every loaded extension: the buttons, with what
+// each shows for the tabs a window shows.
+void send_actions() {
+  if (!g_event_callback || !WebView::Application::has_extension_registry())
+    return;
+  auto &registry = WebView::Application::extension_registry();
+
+  JsonArray actions;
+  Vector<u64> load_serials;
+  HashMap<u64, Gfx::ShareableBitmap> icons_in_use;
+  bool has_loaded_extensions = false;
+  for (auto const &extension : registry.extensions()) {
+    if (!extension->is_loaded())
+      continue;
+    has_loaded_extensions = true;
+    load_serials.append(extension->load_serial());
+    for (bool sidebar : {false, true}) {
+      if (sidebar ? !extension->has_sidebar() : !extension->has_browser_action())
+        continue;
+      bool exists = false;
+      auto state = action_state_json(*extension, {}, sidebar, icons_in_use, exists);
+      if (!exists)
+        continue;
+
+      JsonArray tabs;
+      for (auto tab_id : sidebar || extension->opens_sidebar_on_click()
+                             ? WebView::ExtensionTabs::tab_ids_of(*extension)
+                             : extension->action_tabs()) {
+        auto view = WebView::ViewImplementation::find_view_by_id(tab_id);
+        if (!view.has_value() || !view->is_current_tab_of_window())
+          continue;
+        bool tab_exists = false;
+        auto tab_state = action_state_json(*extension, tab_id, sidebar, icons_in_use, tab_exists);
+        if (!tab_exists)
+          continue;
+        JsonObject tab;
+        tab.set("viewId"sv, embedder_view_id_for(tab_id));
+        tab.set("state"sv, move(tab_state));
+        tabs.must_append(move(tab));
+      }
+
+      JsonObject action;
+      action.set("extensionId"sv, extension->id());
+      action.set("name"sv, extension->name());
+      action.set("state"sv, move(state));
+      action.set("tabs"sv, move(tabs));
+      action.set("pinned"sv, (!sidebar || !extension->has_browser_action()) &&
+                                 registry.is_pinned_to_toolbar(extension->id()));
+      action.set("isPageAction"sv,
+                 !sidebar && extension->action_namespace() == "pageAction"sv);
+      action.set("hasOptionsPage"sv, extension->options_url().has_value());
+      action.set("isSidebar"sv, sidebar && extension->has_browser_action());
+      action.set("runsInPrivateWindows"sv,
+                 extension->may_run_in(WebView::IsPrivate::Yes));
+      actions.must_append(move(action));
+    }
+  }
+  sidebar_icons().keep_only(load_serials);
+  toolbar_icons().keep_only(load_serials);
+  action_icons_in_use() = move(icons_in_use);
+
+  JsonObject event;
+  event.set("type"sv, "actions"sv);
+  event.set("actions"sv, move(actions));
+  event.set("hasLoadedExtensions"sv, has_loaded_extensions);
+  emit(move(event));
+}
+
+// The popup of a toolbar button: a view of its own that Flutter shows over the
+// tab it belongs to.
+class Popup final : public WebView::ExtensionPopup {
+public:
+  AK_ALLOC_WITH_KMALLOC;
+
+  Popup(int embedder_view_id, FlutterViewImpl &view, u64 owner_view_id,
+        String extension_id)
+      : ExtensionPopup(owner_view_id, move(extension_id)),
+        m_embedder_view_id(embedder_view_id), m_view(view) {
+    attach_to_view();
+    m_view.set_accepts_input(false);
+    JsonObject event;
+    event.set("type"sv, "popup_open"sv);
+    event.set("viewId"sv, m_embedder_view_id);
+    event.set("ownerViewId"sv, embedder_view_id_for(owner_view_id));
+    event.set("extensionId"sv, this->extension_id());
+    event.set("width"sv, size().width());
+    event.set("height"sv, size().height());
+    emit(move(event));
+  }
+
+  virtual ~Popup() override {
+    JsonObject event;
+    event.set("type"sv, "popup_close"sv);
+    event.set("viewId"sv, m_embedder_view_id);
+    emit(move(event));
+    destroy_web_view(m_embedder_view_id);
+  }
+
+  virtual WebView::ViewImplementation &view() override { return m_view; }
+
+private:
+  virtual void did_resize(Gfx::IntSize size) override {
+    JsonObject event;
+    event.set("type"sv, "popup_resize"sv);
+    event.set("viewId"sv, m_embedder_view_id);
+    event.set("width"sv, size.width());
+    event.set("height"sv, size.height());
+    emit(move(event));
+  }
+
+  virtual void did_become_ready_to_show() override {
+    JsonObject event;
+    event.set("type"sv, "popup_show"sv);
+    event.set("viewId"sv, m_embedder_view_id);
+    emit(move(event));
+  }
+
+  int m_embedder_view_id;
+  FlutterViewImpl &m_view;
+};
+
+OwnPtr<WebView::ExtensionPopup>
+create_popup(WebView::ViewImplementation &owner, String extension_id) {
+  auto created = FlutterViewImpl::create(g_next_view_id++).release_value();
+  auto &view = *created;
+  auto id = view.m_view_id;
+  g_web_views[id] = move(created);
+  view.start_extension_popup_tab(owner);
+  return make<Popup>(id, view, owner.view_id(), move(extension_id));
+}
+
+void install_prompt(WebView::ExtensionInstallPrompt const &prompt) {
+  JsonObject event;
+  event.set("type"sv, "install_prompt"sv);
+  event.set("requestId"sv, prompt.request_id);
+  event.set("isUpdate"sv, prompt.is_update);
+  event.set("title"sv, prompt.title);
+  event.set("versionLine"sv, prompt.version_line);
+  event.set("intro"sv, prompt.intro);
+  event.set("groups"sv, groups_json(prompt.groups));
+  if (prompt.kept_intro.has_value())
+    event.set("keptIntro"sv, *prompt.kept_intro);
+  event.set("keptGroups"sv, groups_json(prompt.kept_groups));
+  event.set("notice"sv, prompt.notice);
+  event.set("isSigned"sv, prompt.is_signed);
+  event.set("isReapproval"sv, prompt.is_reapproval);
+  event.set("replacesFolderCopy"sv, prompt.replaces_folder_copy);
+  emit(move(event));
+}
+
+void permission_prompt(WebView::ExtensionPermissionPrompt const &prompt) {
+  JsonObject event;
+  event.set("type"sv, "permission_prompt"sv);
+  event.set("requestId"sv, prompt.request_id);
+  event.set("title"sv, prompt.title);
+  event.set("intro"sv, prompt.intro);
+  event.set("groups"sv, groups_json(prompt.groups));
+  emit(move(event));
+}
+
+void close_permission_prompt(u64 request_id) {
+  JsonObject event;
+  event.set("type"sv, "permission_prompt_close"sv);
+  event.set("requestId"sv, request_id);
+  emit(move(event));
+}
+
+void notice(String const &title, String const &text) {
+  JsonObject event;
+  event.set("type"sv, "notice"sv);
+  event.set("title"sv, title);
+  event.set("text"sv, text);
+  emit(move(event));
+}
+
+void choose_extension_to_install() {
+  JsonObject event;
+  event.set("type"sv, "choose_to_install"sv);
+  emit(move(event));
+}
+
+JsonArray installed_json() {
+  JsonArray result;
+  if (!WebView::Application::has_extension_registry())
+    return result;
+  for (auto const &extension :
+       WebView::Application::extension_registry().installed()) {
+    JsonObject object;
+    object.set("id"sv, extension.id);
+    object.set("name"sv, extension.name);
+    object.set("version"sv, extension.version);
+    object.set("enabled"sv, extension.enabled);
+    object.set("isLoaded"sv, extension.is_loaded);
+    if (extension.load_error.has_value())
+      object.set("loadError"sv, *extension.load_error);
+    object.set("canReview"sv, extension.can_review);
+    object.set("installTime"sv, extension.install_time);
+    object.set("isUpdatePending"sv, extension.is_update_pending);
+    object.set("removed"sv, extension.removed);
+    object.set("isRemovalPending"sv, extension.is_removal_pending);
+    object.set("privateBrowsingAllowed"sv, extension.private_browsing_allowed);
+    object.set("privateBrowsingRefused"sv, extension.private_browsing_refused);
+    if (auto permissions =
+            WebView::Application::extension_registry().installed_permissions(
+                extension.id);
+        !permissions.is_error())
+      object.set("permissions"sv, groups_json(permissions.value()));
+    result.must_append(move(object));
+  }
+  return result;
+}
+
+JsonArray menus_json(Vector<WebView::ExtensionMenu> const &menus) {
+  JsonArray result;
+  for (auto const &menu : menus) {
+    JsonObject object;
+    object.set("extensionId"sv, menu.extension_id);
+    object.set("extensionName"sv, menu.extension_name);
+    JsonArray items;
+    for (auto const &item : menu.items) {
+      JsonObject entry;
+      entry.set("id"sv, item.id);
+      if (item.parent_id.has_value())
+        entry.set("parentId"sv, *item.parent_id);
+      entry.set("type"sv, item.type);
+      entry.set("title"sv, item.title);
+      entry.set("enabled"sv, item.enabled);
+      entry.set("checked"sv, item.checked);
+      items.must_append(move(entry));
+    }
+    object.set("items"sv, move(items));
+    result.must_append(move(object));
+  }
+  return result;
+}
+
+String state_name(WebView::WindowState state) {
+  switch (state) {
+  case WebView::WindowState::Minimized:
+    return "minimized"_string;
+  case WebView::WindowState::Maximized:
+    return "maximized"_string;
+  case WebView::WindowState::Fullscreen:
+    return "fullscreen"_string;
+  case WebView::WindowState::Normal:
+    break;
+  }
+  return "normal"_string;
+}
+
+Optional<WebView::WindowState> state_from_name(StringView name) {
+  if (name == "minimized"sv)
+    return WebView::WindowState::Minimized;
+  if (name == "maximized"sv)
+    return WebView::WindowState::Maximized;
+  if (name == "fullscreen"sv)
+    return WebView::WindowState::Fullscreen;
+  if (name == "normal"sv)
+    return WebView::WindowState::Normal;
+  return {};
+}
+
+// What an extension asks of the windows and tabs, which only the UI can do.
+void window_request(WebView::WindowRequest const &request) {
+  JsonObject event;
+  event.set("type"sv, "window_request"sv);
+  event.set("id"sv, request.id);
+  switch (request.kind) {
+  case WebView::WindowRequest::Kind::MoveTabs:
+    event.set("kind"sv, "moveTabs"sv);
+    break;
+  case WebView::WindowRequest::Kind::ActivateTab:
+    event.set("kind"sv, "activateTab"sv);
+    break;
+  case WebView::WindowRequest::Kind::SetTabPinned:
+    event.set("kind"sv, "setTabPinned"sv);
+    break;
+  case WebView::WindowRequest::Kind::OpenWindow:
+    event.set("kind"sv, "openWindow"sv);
+    break;
+  case WebView::WindowRequest::Kind::ChangeWindow:
+    event.set("kind"sv, "changeWindow"sv);
+    break;
+  case WebView::WindowRequest::Kind::RemoveWindow:
+    event.set("kind"sv, "removeWindow"sv);
+    break;
+  }
+  JsonArray moves;
+  for (auto const &move_ : request.moves) {
+    JsonObject entry;
+    entry.set("viewId"sv, embedder_view_id_for(move_.view_id));
+    entry.set("windowKey"sv, move_.window_key);
+    entry.set("index"sv, move_.index);
+    moves.must_append(move(entry));
+  }
+  event.set("moves"sv, move(moves));
+  if (request.view_id.has_value())
+    event.set("viewId"sv, embedder_view_id_for(request.view_id));
+  event.set("windowKey"sv, request.window_key);
+  event.set("pinned"sv, request.pinned);
+  JsonArray urls;
+  for (auto const &url : request.urls)
+    urls.must_append(url.serialize());
+  event.set("urls"sv, move(urls));
+  event.set("extensionName"sv, request.extension_name);
+  if (request.focused.has_value())
+    event.set("focused"sv, *request.focused);
+  if (request.state.has_value())
+    event.set("state"sv, state_name(*request.state));
+  event.set("isPopup"sv, request.is_popup);
+  if (request.left.has_value())
+    event.set("left"sv, *request.left);
+  if (request.top.has_value())
+    event.set("top"sv, *request.top);
+  if (request.width.has_value())
+    event.set("width"sv, *request.width);
+  if (request.height.has_value())
+    event.set("height"sv, *request.height);
+  event.set("drawAttention"sv, request.draw_attention);
+  event.set("isPrivate"sv, request.is_private);
+  emit(move(event));
+}
+
+} // namespace flutter_extensions
+
 class FlutterApplication : public WebView::Application {
   WEB_VIEW_APPLICATION(FlutterApplication)
   AK_ALLOC_WITH_KMALLOC;
@@ -3783,6 +4352,34 @@ public:
 
   virtual Core::EventLoop &create_platform_event_loop() override {
     return WebView::Application::create_platform_event_loop();
+  }
+
+  // The extension system is Ladybird's own; these are where it asks the app.
+  virtual OwnPtr<WebView::ExtensionPopup>
+  create_extension_popup(WebView::ViewImplementation &owner_view,
+                         String extension_id) override {
+    return flutter_extensions::create_popup(owner_view, move(extension_id));
+  }
+  virtual void extensions_did_change() override {
+    flutter_extensions::send_actions();
+  }
+  virtual void show_extension_install_prompt(
+      WebView::ExtensionInstallPrompt const &prompt) override {
+    flutter_extensions::install_prompt(prompt);
+  }
+  virtual void show_extension_permission_prompt(
+      WebView::ExtensionPermissionPrompt const &prompt) override {
+    flutter_extensions::permission_prompt(prompt);
+  }
+  virtual void close_extension_permission_prompt(u64 request_id) override {
+    flutter_extensions::close_permission_prompt(request_id);
+  }
+  virtual void show_extension_notice(String const &title,
+                                     String const &text) override {
+    flutter_extensions::notice(title, text);
+  }
+  virtual void choose_extension_to_install() override {
+    flutter_extensions::choose_extension_to_install();
   }
 
 #if defined(AK_OS_MACOS)
@@ -4020,11 +4617,8 @@ static void forget_embedder_callbacks() {
   g_autocomplete_callback = nullptr;
   g_devtools_inspect_callback = nullptr;
 
-  auto &bridge = WebView::ExtensionBridge::the();
-  bridge.on_context_created = nullptr;
-  bridge.on_context_destroyed = nullptr;
-  bridge.on_message = nullptr;
-  bridge.on_intercept = nullptr;
+  flutter_extensions::g_event_callback = nullptr;
+  WebView::ExtensionTabs::set_ui_window_request_handler({});
 
   for (auto const &[view_id, view] : g_web_views)
     view->forget_embedder_callbacks();
@@ -5803,93 +6397,187 @@ void set_download_removed_callback(DownloadRemovedCallback callback) {
   g_download_removed_callback = callback;
 }
 
-// The bridge names a tab by Ladybird's own view ID; the embedder knows it by
-// the one this engine handed out.
-static int embedder_view_id_for(Optional<u64> view_id) {
-  if (!view_id.has_value())
-    return -1;
-  for (auto const &entry : g_web_views) {
-    if (entry.second->view_id() == *view_id)
-      return entry.first;
+void set_extension_event_callback(ExtensionEventCallback callback) {
+  flutter_extensions::g_event_callback = callback;
+  if (callback) {
+    WebView::ExtensionTabs::set_ui_window_request_handler(
+        [](WebView::WindowRequest const &request) {
+          flutter_extensions::window_request(request);
+        });
+    flutter_extensions::send_actions();
+  } else {
+    WebView::ExtensionTabs::set_ui_window_request_handler({});
   }
-  return -1;
 }
 
-void set_extension_intercept_callback(ExtensionInterceptCallback callback) {
-  auto &bridge = WebView::ExtensionBridge::the();
-  if (!callback) {
-    bridge.on_intercept = nullptr;
-    return;
+static char *json_result(JsonValue value) {
+  auto bytes = value.serialized().to_byte_string();
+  return strdup(bytes.characters());
+}
+
+static JsonValue extension_error(StringView message) {
+  JsonObject object;
+  object.set("error"sv, message);
+  return object;
+}
+
+char *extension_command(const char *command_json) {
+  using namespace flutter_extensions;
+  if (!command_json || !s_app || !WebView::Application::has_extension_registry())
+    return nullptr;
+
+  auto parsed = JsonValue::from_string(StringView {command_json, strlen(command_json)});
+  if (parsed.is_error() || !parsed.value().is_object())
+    return json_result(extension_error("Not a command"sv));
+  auto const &command = parsed.value().as_object();
+  auto name_string = command.get_string("cmd"sv).value_or({});
+  StringView name = name_string.bytes_as_string_view();
+  auto &application = WebView::Application::the();
+
+  auto string_of = [&](StringView key) -> ByteString {
+    auto value = command.get_string(key);
+    return value.has_value() ? value->to_byte_string() : ByteString {};
+  };
+  auto view_of = [&](StringView key) -> WebView::ViewImplementation * {
+    auto id = command.get_integer<u64>(key);
+    return id.has_value() ? view_of_embedder_id(*id) : nullptr;
+  };
+
+  if (name == "installed"sv)
+    return json_result(installed_json());
+  if (name == "actions"sv) {
+    send_actions();
+    return json_result(JsonObject {});
   }
-
-  bridge.on_intercept = [callback](u64 request_id, Optional<u64> view_id,
-                                   String details) {
-    auto bytes = details.to_byte_string();
-    callback(request_id, embedder_view_id_for(view_id),
-             strdup(bytes.characters()));
-  };
-}
-
-bool respond_extension_intercept(uint64_t request_id,
-                                 const char *verdict_json) {
-  if (!verdict_json)
-    return false;
-  auto verdict = String::from_utf8(StringView {verdict_json, strlen(verdict_json)});
-  if (verdict.is_error())
-    return false;
-  return WebView::ExtensionBridge::the().respond_to_intercept(request_id,
-                                                              verdict.value());
-}
-
-void set_extension_callbacks(ExtensionContextCreatedCallback created,
-                             ExtensionContextDestroyedCallback destroyed,
-                             ExtensionMessageCallback message) {
-  auto &bridge = WebView::ExtensionBridge::the();
-
-  bridge.on_context_created = [created](u64 context_id, Optional<u64> view_id,
-                                        String extension_uuid, String url,
-                                        bool is_top_level) {
-    if (!created)
-      return;
-
-    int embedder_view_id = embedder_view_id_for(view_id);
-
-    auto uuid_bytes = extension_uuid.to_byte_string();
-    auto url_bytes = url.to_byte_string();
-    created(context_id, embedder_view_id, strdup(uuid_bytes.characters()),
-            strdup(url_bytes.characters()), is_top_level);
-  };
-
-  bridge.on_context_destroyed = [destroyed](u64 context_id) {
-    if (destroyed)
-      destroyed(context_id);
-  };
-
-  bridge.on_message = [message](u64 context_id, String payload) {
-    if (!message)
-      return;
-    auto bytes = payload.to_byte_string();
-    message(context_id, strdup(bytes.characters()));
-  };
-}
-
-void set_extension_state(const char *state_json) {
-  if (!state_json)
-    return;
-  auto json = String::from_utf8(StringView {state_json, strlen(state_json)});
-  if (json.is_error())
-    return;
-  WebView::ExtensionBridge::the().set_state(json.value());
-}
-
-bool send_extension_message(uint64_t context_id, const char *payload) {
-  if (!payload)
-    return false;
-  auto message = String::from_utf8(StringView {payload, strlen(payload)});
-  if (message.is_error())
-    return false;
-  return WebView::ExtensionBridge::the().send_to_context(context_id,
-                                                         message.value());
+  if (name == "install_from_file"sv) {
+    application.begin_extension_install(string_of("path"sv));
+    return json_result(JsonObject {});
+  }
+  if (name == "answer_install"sv) {
+    application.answer_extension_install(
+        command.get_integer<u64>("requestId"sv).value_or(0),
+        command.get_bool("accepted"sv).value_or(false));
+    return json_result(JsonObject {});
+  }
+  if (name == "answer_permission"sv) {
+    application.answer_extension_permission_prompt(
+        command.get_integer<u64>("requestId"sv).value_or(0),
+        command.get_bool("accepted"sv).value_or(false));
+    return json_result(JsonObject {});
+  }
+  if (name == "set_enabled"sv) {
+    application.set_installed_extension_enabled(
+        string_of("id"sv), command.get_bool("enabled"sv).value_or(false));
+    return json_result(JsonObject {});
+  }
+  if (name == "remove"sv) {
+    application.remove_installed_extension(string_of("id"sv));
+    return json_result(JsonObject {});
+  }
+  if (name == "set_private_allowed"sv) {
+    if (auto result = application.set_extension_private_browsing_allowed(
+            string_of("id"sv), command.get_bool("allowed"sv).value_or(false));
+        result.is_error())
+      return json_result(extension_error(result.error().bytes_as_string_view()));
+    return json_result(JsonObject {});
+  }
+  if (name == "set_pinned"sv) {
+    if (auto result = WebView::Application::extension_registry()
+                          .set_pinned_to_toolbar(
+                              string_of("id"sv),
+                              command.get_bool("pinned"sv).value_or(false));
+        result.is_error())
+      return json_result(extension_error(result.error().bytes_as_string_view()));
+    send_actions();
+    return json_result(JsonObject {});
+  }
+  if (name == "click_action"sv) {
+    auto *view = view_of("viewId"sv);
+    if (!view)
+      return json_result(extension_error("No such tab"sv));
+    auto extension_id = string_of("extensionId"sv);
+    auto result = command.get_bool("sidebar"sv).value_or(false)
+                      ? WebView::ExtensionActions::toggle_sidebar(*view, extension_id)
+                      : WebView::ExtensionActions::click(*view, extension_id);
+    if (result.is_error())
+      return json_result(extension_error(result.error().bytes_as_string_view()));
+    return json_result(JsonObject {});
+  }
+  if (name == "open_options"sv) {
+    auto *view = view_of("viewId"sv);
+    if (!view)
+      return json_result(extension_error("No such tab"sv));
+    if (auto result = WebView::ExtensionActions::open_options_page(
+            *view, string_of("extensionId"sv));
+        result.is_error())
+      return json_result(extension_error(result.error().bytes_as_string_view()));
+    return json_result(JsonObject {});
+  }
+  if (name == "button_menu"sv) {
+    auto *view = view_of("viewId"sv);
+    if (!view)
+      return json_result(JsonArray {});
+    return json_result(menus_json(
+        WebView::ExtensionMenus::button_menu_for(*view, string_of("extensionId"sv))));
+  }
+  if (name == "click_menu_item"sv) {
+    if (auto *view = view_of("viewId"sv))
+      WebView::ExtensionMenus::click(
+          *view, command.get_integer<u64>("itemId"sv).value_or(0),
+          command.get_integer<u32>("modifiers"sv).value_or(0));
+    return json_result(JsonObject {});
+  }
+  if (name == "popup_dismissed"sv) {
+    if (auto *popup = application.extension_popup_with_view(
+            view_of("viewId"sv) ? view_of("viewId"sv)->view_id() : 0))
+      application.close_extension_popup(popup->owner_view_id());
+    return json_result(JsonObject {});
+  }
+  if (name == "window_report"sv) {
+    WebView::WindowReport report;
+    report.window_key = command.get_integer<u64>("windowKey"sv).value_or(0);
+    report.is_popup = command.get_bool("isPopup"sv).value_or(false);
+    auto state_text = string_of("state"sv);
+    report.state = state_from_name(state_text.view())
+                       .value_or(WebView::WindowState::Normal);
+    report.is_focused = command.get_bool("focused"sv).value_or(false);
+    report.is_closing = command.get_bool("closing"sv).value_or(false);
+    report.is_private = command.get_bool("private"sv).value_or(false);
+    report.bounds = {
+        static_cast<int>(command.get_integer<i32>("left"sv).value_or(0)),
+        static_cast<int>(command.get_integer<i32>("top"sv).value_or(0)),
+        static_cast<int>(command.get_integer<i32>("width"sv).value_or(0)),
+        static_cast<int>(command.get_integer<i32>("height"sv).value_or(0))};
+    if (auto ids = command.get_array("viewIds"sv); ids.has_value()) {
+      ids->for_each([&](JsonValue const &value) {
+        auto *view = value.is_integer<u64>() ? view_of_embedder_id(value.as_integer<u64>()) : nullptr;
+        if (view)
+          report.view_ids.append(view->view_id());
+        else
+          report.view_ids.append({});
+      });
+    }
+    if (auto current = command.get_integer<i32>("current"sv);
+        current.has_value() && *current >= 0)
+      report.current_index = static_cast<u32>(*current);
+    if (auto *moved = view_of("movedViewId"sv))
+      report.moved_view_id = moved->view_id();
+    JsonObject answer;
+    answer.set("accepted"sv, WebView::ExtensionTabs::window_did_report(report));
+    return json_result(move(answer));
+  }
+  if (name == "window_request_done"sv) {
+    Optional<String> error;
+    if (auto message = command.get_string("error"sv); message.has_value())
+      error = *message;
+    Optional<u64> key;
+    if (auto value = command.get_integer<u64>("windowKey"sv); value.has_value())
+      key = *value;
+    WebView::ExtensionTabs::window_request_done(
+        command.get_integer<u64>("id"sv).value_or(0), move(error), key);
+    return json_result(JsonObject {});
+  }
+  return json_result(extension_error("Unknown command"sv));
 }
 
 char *get_downloads_json() {

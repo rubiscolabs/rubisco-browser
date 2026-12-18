@@ -2,8 +2,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
-import 'package:bird_extensions/bird_extensions.dart';
-
 /// One file to put in a test archive.
 class ZipItem {
   ZipItem(
@@ -90,4 +88,16 @@ Uint8List buildZip(List<ZipItem> items, {String comment = ''}) {
         ..add(end.buffer.asUint8List())
         ..add(commentBytes))
       .toBytes();
+}
+
+/// The CRC-32 a zip entry records.
+int crc32(List<int> data) {
+  var crc = 0xFFFFFFFF;
+  for (final byte in data) {
+    crc ^= byte;
+    for (var bit = 0; bit < 8; bit++) {
+      crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+    }
+  }
+  return crc ^ 0xFFFFFFFF;
 }

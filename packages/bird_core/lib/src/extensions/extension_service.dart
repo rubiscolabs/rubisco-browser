@@ -1,280 +1,133 @@
 import 'dart:async';
 import 'dart:io';
 
-import 'package:flutter/foundation.dart';
-
 import 'package:bird_extensions/bird_extensions.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:ladybird/ladybird.dart';
 
-import '../providers/browser.dart';
-import 'engine_transport.dart';
-
-/// Everything the app does with extensions: what is installed, installing,
-/// updating and removing, and running them in the engine.
-///
-/// It is built once the engine is up, since the engine's own profile
-/// directory is where extensions are kept, and lives as long as the app.
+/// What the app does with extensions. The engine runs them: it installs and
+/// loads them, gives them tabs, and keeps their toolbar buttons, so this is
+/// what the app asks of it and what it fetches for it. Extensions come from
+/// addons.mozilla.org or from a file.
 class ExtensionService {
-  ExtensionService._({
-    required this.registry,
-    required this.installer,
-    required this.host,
-    required this.actions,
-    required this.pins,
-    required this.menus,
-    required this.webRequest,
-    required ExtensionEngineBridge bridge,
-    required IoHttpFetcher fetcher,
-    required List<StreamSubscription<Object?>> subscriptions,
-    required IOSink traceFile,
-  }) : _traceFile = traceFile,
-       _bridge = bridge,
-       _fetcher = fetcher,
-       _subscriptions = subscriptions;
-
-  final IOSink _traceFile;
-  final ExtensionRegistry registry;
-  final ExtensionInstaller installer;
-  final ExtensionHost host;
-
-  /// Which extensions' buttons are on the toolbar.
-  final ToolbarPins pins;
-
-  /// The toolbar buttons of the extensions, for the app to draw.
-  final ActionStore actions;
-
-  /// The context menu items the extensions made.
-  final MenusApi menus;
-
-  /// What the network layer asks to apply extensions' request rules.
-  final WebRequestApi webRequest;
-
-  final ExtensionEngineBridge _bridge;
-  final IoHttpFetcher _fetcher;
-  final List<StreamSubscription<Object?>> _subscriptions;
-
-  /// Opens the extensions in [profileDirectory], gives the engine what it
-  /// needs to run them, and starts answering their API calls.
-  static Future<ExtensionService> start({
-    required String profileDirectory,
-    BrowserBridge? browser,
-    ExtensionEngineBridge? bridge,
-  }) async {
-    final engine = bridge ?? ExtensionEngineBridge.instance;
-    final root = Directory('$profileDirectory/extensions');
-
-    final registry = await ExtensionRegistry.open(root);
-    final fetcher = IoHttpFetcher(userAgent: 'Rubisco');
-    final installer = ExtensionInstaller(
-      registry: registry,
-      amo: AmoClient(fetcher),
-    );
-
-    final parts = ExtensionRuntimeParts(root: root, registry: registry);
-    final actions = parts.actions;
-    final menus = parts.menus;
-    final webRequest = parts.webRequest;
-
-    // Temporary, while extensions are being made to work: the trace of the
-    // latest run is also kept in a file, whole, where console output is not.
-    final traceFile = File('${root.path}/trace.log').openWrite();
-
-    final host = ExtensionHost(
-      registry: registry,
-      transport: EngineExtensionTransport(engine),
-      browser: browser,
-      trace: (line) {
-        debugPrint(line);
-        traceFile.writeln('${DateTime.now().toIso8601String()} $line');
-      },
-      stateBuilder: parts.stateBuilder(_platform),
-      apis: parts.apis,
-    );
-
-    final pins = await ToolbarPins.open(File('${root.path}/toolbar.json'));
-
-    // A button appears for each extension that has one, and goes with it.
-    Future<void> describe(InstalledExtension extension) async {
-      final manifest = await host.manifestOf(extension);
-      if (manifest?.action != null) {
-        await pins.introduce(
-          extension.uuid,
-          onToolbar: manifest!.action!.defaultArea == 'navbar',
-        );
-      }
-      if (manifest?.action != null && extension.enabled) {
-        actions.setDefaults(extension, manifest!);
-      } else {
-        actions.remove(extension);
-      }
-    }
-
-    final subscription = registry.changes.listen((change) {
-      if (change.kind == RegistryChangeKind.removed) {
-        unawaited(pins.forget(change.extension.uuid));
-        actions.remove(change.extension);
-      } else {
-        unawaited(describe(change.extension));
-      }
-    });
-    for (final extension in registry.extensions) {
-      await describe(extension);
-    }
-
-    // The host subscribes before the engine is told to call back, so that
-    // nothing the engine reports is missed.
-    await host.start();
-    engine.start();
-
-    // When an extension starts or stops wanting to block requests, the web
-    // content processes need telling, so that they hold requests or stop.
-    final interest = webRequest.interestChanged.listen((_) {
-      unawaited(host.pushState());
-    });
-
-    // A request a process holds for the extensions is answered by asking them.
-    // One that gets no answer in time goes ahead, rather than hanging the page.
-    final intercepts = engine.interceptRequests.listen((request) async {
-      engine.respondToIntercept(
-        request.requestId,
-        await parts.intercept(request.detailsJson, request.viewId),
-      );
-    });
-    engine.startIntercepting();
-
-    return ExtensionService._(
-      traceFile: traceFile,
-      registry: registry,
-      installer: installer,
-      host: host,
-      actions: actions,
-      pins: pins,
-      menus: menus,
-      webRequest: webRequest,
-      bridge: engine,
-      fetcher: fetcher,
-      subscriptions: [subscription, interest, intercepts],
-    );
+  ExtensionService({LadybirdExtensions? engine, AmoClient? amo})
+    : engine = engine ?? LadybirdExtensions.instance {
+    _fetcher = IoHttpFetcher(userAgent: 'Rubisco');
+    _amo = amo ?? AmoClient(_fetcher);
+    this.engine.start();
+    // What is installed changes as the engine installs, enables and loads, and
+    // it tells of each of those with the buttons.
+    _subscriptions.add(this.engine.actions.listen((_) => _changed.add(null)));
+    _subscriptions.add(this.engine.notices.listen((_) => _changed.add(null)));
   }
 
-  static String get _platform {
-    if (Platform.isMacOS) return 'mac';
-    if (Platform.isWindows) return 'win';
-    if (Platform.isAndroid) return 'android';
-    return 'linux';
-  }
+  final LadybirdExtensions engine;
+  late final IoHttpFetcher _fetcher;
+  late final AmoClient _amo;
+  final List<StreamSubscription<Object?>> _subscriptions = [];
+  final StreamController<void> _changed = StreamController<void>.broadcast();
+  final List<Directory> _downloads = [];
 
-  List<InstalledExtension> get extensions => registry.extensions;
+  /// Fires when what is installed may have changed.
+  Stream<void> get installedChanges => _changed.stream;
 
-  Future<InstallResult> installFromAmo(
+  List<InstalledExtensionInfo> installed() => engine.installed();
+
+  /// The toolbar buttons.
+  List<ExtensionAction> get actions => engine.currentActions;
+
+  /// Downloads an extension from addons.mozilla.org, which the engine then
+  /// asks the user about. [input] is a link or the name in one. Returns the
+  /// name of the extension, once the engine has the file.
+  Future<String> installFromAmo(
     String input, {
-    required InstallPromptHandler onPrompt,
     void Function(int received, int? total)? onProgress,
-  }) => installer.installFromAmo(
-    input,
-    onPrompt: onPrompt,
-    onProgress: onProgress,
-  );
+  }) async {
+    final addon = await _amo.lookup(input);
+    if (addon.type != 'extension') {
+      throw AmoException('${addon.name} is a ${addon.type}, not an extension');
+    }
+    if (addon.requiresPayment) {
+      throw AmoException('${addon.name} has to be paid for');
+    }
+    final bytes = await _amo.download(addon, onProgress: onProgress);
 
-  /// Installs an unpacked extension folder, for developing one.
-  Future<InstallResult> loadUnpacked(
-    String path, {
-    required InstallPromptHandler onPrompt,
-  }) => installer.installFromDirectory(Directory(path), onPrompt: onPrompt);
+    await _forgetDownloads();
+    final directory = await Directory.systemTemp.createTemp('rubisco-addon');
+    _downloads.add(directory);
+    final file = File('${directory.path}/${addon.slug}-${addon.version}.xpi');
+    await file.writeAsBytes(bytes, flush: true);
+    engine.installFromFile(file.path);
+    return addon.name;
+  }
 
-  Future<void> uninstall(String id) => installer.uninstall(id);
+  /// Installs from a packed file, which the engine asks the user about.
+  void installFromFile(String path) => engine.installFromFile(path);
 
-  Future<void> setEnabled(String id, {required bool enabled}) =>
-      registry.setEnabled(id, enabled: enabled);
+  void setEnabled(String id, {required bool enabled}) {
+    engine.setEnabled(id, enabled: enabled);
+    _changed.add(null);
+  }
 
-  /// Updates every AMO extension that has a newer version. Returns how many
-  /// were updated. Updates that ask for more than the old version did wait
-  /// for [onPrompt]; one it declines is skipped.
-  Future<int> updateAll({required InstallPromptHandler onPrompt}) async {
-    var updated = 0;
-    for (final extension in registry.extensions) {
-      if (!extension.source.isAmo) continue;
+  void remove(String id) {
+    engine.remove(id);
+    _changed.add(null);
+  }
+
+  String? setPinned(String id, {required bool pinned}) =>
+      engine.setPinned(id, pinned: pinned);
+
+  String? setPrivateBrowsingAllowed(String id, {required bool allowed}) {
+    final error = engine.setPrivateBrowsingAllowed(id, allowed: allowed);
+    _changed.add(null);
+    return error;
+  }
+
+  Future<void> _forgetDownloads() async {
+    for (final directory in _downloads) {
       try {
-        if (await installer.update(extension.id, onPrompt: onPrompt) != null) {
-          updated++;
-        }
-      } on InstallCancelled {
-        continue;
+        await directory.delete(recursive: true);
+      } on FileSystemException {
+        // It is only a temporary file.
       }
     }
-    return updated;
+    _downloads.clear();
   }
 
   Future<void> dispose() async {
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
-    _bridge.stop();
-    await host.dispose();
-    await _traceFile.close();
-    await registry.dispose();
-    await pins.dispose();
+    engine.stop();
+    await _changed.close();
+    await _forgetDownloads();
     _fetcher.close();
   }
 }
 
-/// How the app gives extensions its tabs, and where it runs their background
-/// pages. The app overrides this; without it extensions run with no browser
-/// around them and most of their API is unavailable.
-final browserBridgeProvider = Provider<BrowserBridge?>((ref) => null);
-
-/// The extensions of this app, once the engine is up.
-final extensionServiceProvider = FutureProvider<ExtensionService>((ref) async {
-  // The first tab's controller is what starts the engine, and it knows the
-  // profile directory. It is read, not watched: opening a tab must not
-  // restart the extensions.
-  final controller = ref.read(browserTabControllerProvider).first;
-  final directory = controller.getProfileConfigDirectory();
-  if (directory == null) {
-    throw StateError('The engine has no profile directory for extensions');
-  }
-
-  final service = await ExtensionService.start(
-    profileDirectory: directory,
-    browser: ref.read(browserBridgeProvider),
-  );
+/// The extensions of this app. The engine is up by the time anything asks.
+final extensionServiceProvider = Provider<ExtensionService>((ref) {
+  final service = ExtensionService();
   ref.onDispose(() => unawaited(service.dispose()));
   return service;
 });
 
 /// What is installed, kept current as it changes.
-final installedExtensionsProvider = StreamProvider<List<InstalledExtension>>((
+final installedExtensionsProvider =
+    StreamProvider<List<InstalledExtensionInfo>>((ref) async* {
+      final service = ref.watch(extensionServiceProvider);
+      yield service.installed();
+      await for (final _ in service.installedChanges) {
+        yield service.installed();
+      }
+    });
+
+/// The toolbar buttons of the extensions that are loaded, kept current as they
+/// change.
+final extensionActionsProvider = StreamProvider<List<ExtensionAction>>((
   ref,
 ) async* {
-  final service = await ref.watch(extensionServiceProvider.future);
-  yield service.extensions;
-  await for (final _ in service.registry.changes) {
-    yield service.extensions;
-  }
-});
-
-/// The extensions that have a toolbar button, kept current as buttons change.
-final extensionActionsProvider = StreamProvider<List<InstalledExtension>>((
-  ref,
-) async* {
-  final service = await ref.watch(extensionServiceProvider.future);
-
-  List<InstalledExtension> current() => [
-    for (final uuid in service.actions.uuids) ?service.registry.byUuid(uuid),
-  ];
-
-  yield current();
-  await for (final _ in service.actions.changes) {
-    yield current();
-  }
-});
-
-/// The uuids of the extensions pinned to the toolbar, in order.
-final toolbarPinsProvider = StreamProvider<List<String>>((ref) async* {
-  final service = await ref.watch(extensionServiceProvider.future);
-  yield service.pins.pinned;
-  await for (final _ in service.pins.changes) {
-    yield service.pins.pinned;
-  }
+  final service = ref.watch(extensionServiceProvider);
+  yield service.actions;
+  yield* service.engine.actions;
 });

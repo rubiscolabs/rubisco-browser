@@ -17,6 +17,7 @@ import 'package:rubisco_browser/features/browser/state/tab_history.dart';
 import 'package:rubisco_browser/features/browser/state/tab_preview_cache.dart';
 import 'package:rubisco_browser/features/mobile/browser/find_bar.dart';
 import 'package:rubisco_browser/features/mobile/extensions/mobile_extension_install.dart';
+import 'package:rubisco_browser/features/extensions/extension_prompt_host.dart';
 import 'package:rubisco_browser/features/mobile/extensions/mobile_extension_popup.dart';
 import 'package:rubisco_browser/features/mobile/extensions/mobile_extensions_sheet.dart';
 import 'package:rubisco_browser/features/mobile/browser/mobile_browser_scope.dart';
@@ -79,7 +80,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
   bool _openingTabs = false;
   bool _swiping = false;
 
-  StreamSubscription<String>? _popupRequests;
   StreamSubscription<void>? _locationRefusals;
   final Map<int, LadybirdDownloadStatus> _downloadStatuses = {};
 
@@ -97,7 +97,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
     )..addStatusListener(_editorStatusChanged);
     _tabSlide = AnimationController.unbounded(vsync: this);
     AddressFocusRequests.instance.addListener(_onAddressFocusRequested);
-    unawaited(_listenForPopups());
     _locationRefusals = LadybirdLocationBridge.instance.refusals.listen(
       (_) => _explainLocationRefusal(),
     );
@@ -153,33 +152,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
     );
   }
 
-  // An extension can open its own popup, as a password manager does when it
-  // needs to be unlocked.
-  Future<void> _listenForPopups() async {
-    final ExtensionService service;
-    try {
-      service = await ref.read(extensionServiceProvider.future);
-    } on Object catch (error) {
-      debugPrint('Extensions are unavailable: $error');
-      return;
-    }
-    if (!mounted) return;
-    _popupRequests = service.actions.popupRequests.listen((uuid) {
-      // Not over a screen, a menu or another popup.
-      if (!mounted || !(ModalRoute.of(context)?.isCurrent ?? false)) return;
-      final extension = service.registry.byUuid(uuid);
-      if (extension == null) return;
-      unawaited(
-        showMobileExtensionPopup(
-          context,
-          service: service,
-          bridge: ref.read(browserBridgeProvider),
-          extension: extension,
-        ),
-      );
-    });
-  }
-
   Future<void> _addExtension(String url) async {
     final messenger = ScaffoldMessenger.maybeOf(context);
     showMobileSnack(
@@ -187,16 +159,10 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
       'Getting the extension…',
       duration: const Duration(minutes: 2),
     );
-    ExtensionOutcome? outcome;
-    try {
-      final service = await ref.read(extensionServiceProvider.future);
-      if (!mounted) return;
-      outcome = await addExtension(context, service, url);
-    } on Object catch (error) {
-      outcome = (message: describeExtensionError(error), failed: true);
-    }
+    final outcome = await addExtension(ref.read(extensionServiceProvider), url);
     messenger?.hideCurrentSnackBar();
-    if (outcome != null) showMobileSnack(messenger, outcome.message);
+    // What it asks for is shown by the prompt, so only a failure is told here.
+    if (outcome.failed) showMobileSnack(messenger, outcome.message);
   }
 
   @override
@@ -214,7 +180,6 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
 
   @override
   void dispose() {
-    unawaited(_popupRequests?.cancel());
     unawaited(_locationRefusals?.cancel());
     LadybirdController.downloadsNotifier.removeListener(_onDownloadsChanged);
     _coverTimer?.cancel();
@@ -589,61 +554,78 @@ class _MobileBrowserLayoutState extends ConsumerState<MobileBrowserLayout>
         currentStep != null && historyState.canPopFrom(currentStep);
     final openerViewId = BrowserTabActions.openerOf(ref, viewId);
 
-    return ListenableBuilder(
-      listenable: Listenable.merge([
-        FindInPage.instance,
-        PageSelectionToolbar.visible,
-      ]),
-      builder: (context, _) {
-        final finding = FindInPage.instance.isOpen(viewId);
-        final selecting = PageSelectionToolbar.visible.value;
+    // An extension's popup is shown over the page when the engine opens it.
+    ref.listen(extensionPopupProvider, (previous, next) {
+      if (next == null || previous?.viewId == next.viewId) return;
+      if (!(ModalRoute.of(context)?.isCurrent ?? true) &&
+          !Navigator.of(context).canPop()) {
+        return;
+      }
+      unawaited(showMobileExtensionPopup(context));
+    });
 
-        // The back button does what it does in a browser, in this order:
-        //  1. It puts away what is over the page: the address editor, the
-        //     selection toolbar, find in page.
-        //  2. The page has history behind it: it goes back through it. That is
-        //     the engine going back, and nothing else: the view shows the page
-        //     it navigates to, with no animation of ours, because there is no
-        //     stack of pages here to animate.
-        //  3. The tab was opened by a page and has no history left: close it
-        //     and go back to the tab that opened it.
-        //  4. Otherwise let the back button through, which leaves the app.
-        // While the page is fullscreen, the back button exits that instead
-        // (BrowserWindowScreen handles it).
-        final goesBack = !isFullscreen && hasHistory;
-        final closesTab = !isFullscreen && !hasHistory && openerViewId != null;
+    return ExtensionPromptHost(
+      showInstall: showMobileInstallPrompt,
+      showPermission: showMobilePermissionPrompt,
+      showNotice: showMobileExtensionNotice,
+      child: ListenableBuilder(
+        listenable: Listenable.merge([
+          FindInPage.instance,
+          PageSelectionToolbar.visible,
+        ]),
+        builder: (context, _) {
+          final finding = FindInPage.instance.isOpen(viewId);
+          final selecting = PageSelectionToolbar.visible.value;
 
-        return PopScope(
-          canPop: !(_editing || selecting || finding || goesBack || closesTab),
-          onPopInvokedWithResult: (didPop, result) {
-            if (didPop || isFullscreen) return;
-            if (_editing) {
-              _closeEditor();
-            } else if (selecting) {
-              PageSelectionToolbar.dismiss();
-            } else if (finding) {
-              FindInPage.instance.close(viewId);
-            } else if (goesBack) {
-              tab.goBack();
-            } else if (closesTab) {
-              BrowserTabActions.closeTab(
-                context,
-                currentViewId: viewId,
-                closeViewId: viewId,
-                destinationViewId: openerViewId,
-              );
-            }
-          },
-          child: _screen(
-            context,
-            tab: tab,
-            windowId: windowId,
-            isFullscreen: isFullscreen,
-            position: position,
-            finding: finding,
-          ),
-        );
-      },
+          // The back button does what it does in a browser, in this order:
+          //  1. It puts away what is over the page: the address editor, the
+          //     selection toolbar, find in page.
+          //  2. The page has history behind it: it goes back through it. That is
+          //     the engine going back, and nothing else: the view shows the page
+          //     it navigates to, with no animation of ours, because there is no
+          //     stack of pages here to animate.
+          //  3. The tab was opened by a page and has no history left: close it
+          //     and go back to the tab that opened it.
+          //  4. Otherwise let the back button through, which leaves the app.
+          // While the page is fullscreen, the back button exits that instead
+          // (BrowserWindowScreen handles it).
+          final goesBack = !isFullscreen && hasHistory;
+          final closesTab =
+              !isFullscreen && !hasHistory && openerViewId != null;
+
+          return PopScope(
+            canPop:
+                !(_editing || selecting || finding || goesBack || closesTab),
+            onPopInvokedWithResult: (didPop, result) {
+              if (didPop || isFullscreen) return;
+              if (_editing) {
+                _closeEditor();
+              } else if (selecting) {
+                PageSelectionToolbar.dismiss();
+              } else if (finding) {
+                FindInPage.instance.close(viewId);
+              } else if (goesBack) {
+                tab.goBack();
+              } else if (closesTab) {
+                BrowserTabActions.closeTab(
+                  context,
+                  currentViewId: viewId,
+                  closeViewId: viewId,
+                  destinationViewId: openerViewId,
+                );
+              }
+            },
+            child: _screen(
+              context,
+              tab: tab,
+              windowId: windowId,
+              isFullscreen: isFullscreen,
+              position: position,
+              finding: finding,
+            ),
+          );
+        },
+      ),
     );
   }
 

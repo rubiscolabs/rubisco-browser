@@ -76,7 +76,8 @@ void main() {
       expect(addon.name, 'Name of s');
 
       final bytes = await client.download(addon);
-      expect(ZipArchive.fromBytes(bytes).find('manifest.json'), isNotNull);
+      // A zip file starts with its signature.
+      expect(bytes.sublist(0, 2), [0x50, 0x4b]);
     });
 
     test('rejects a download that does not match the published hash', () async {

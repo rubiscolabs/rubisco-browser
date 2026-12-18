@@ -1,10 +1,10 @@
 import 'dart:async';
 
 import 'package:bird_core/bird_core.dart';
-import 'package:bird_extensions/bird_extensions.dart';
 import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:ladybird/ladybird.dart';
 import 'package:rubisco_browser/features/extensions/extension_popup.dart';
 import 'package:rubisco_browser/features/extensions/extension_toolbar.dart';
 
@@ -15,26 +15,29 @@ class ExtensionActionButtons extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final extensions = ref.watch(extensionActionsProvider).value ?? const [];
-    final pinned = ref.watch(toolbarPinsProvider).value ?? const [];
-    final byUuid = {for (final e in extensions) e.uuid: e};
-    final shown = [for (final uuid in pinned) ?byUuid[uuid]];
+    final actions = ref.watch(extensionActionsProvider).value ?? const [];
+    // The tab showing changes what a button shows, so this follows it.
+    ref.watch(browserSessionProvider.select((session) => session.focusedTabId));
+    final shown = [
+      for (final action in actions)
+        if (action.pinned && !action.isSidebar) action,
+    ];
     if (shown.isEmpty) return const SizedBox.shrink();
 
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        for (final extension in shown)
-          _PinnedButton(key: ValueKey(extension.uuid), extension: extension),
+        for (final action in shown)
+          _PinnedButton(key: ValueKey(action.extensionId), action: action),
       ],
     );
   }
 }
 
 class _PinnedButton extends ConsumerStatefulWidget {
-  const _PinnedButton({required this.extension, super.key});
+  const _PinnedButton({required this.action, super.key});
 
-  final InstalledExtension extension;
+  final ExtensionAction action;
 
   @override
   ConsumerState<_PinnedButton> createState() => _PinnedButtonState();
@@ -42,63 +45,36 @@ class _PinnedButton extends ConsumerStatefulWidget {
 
 class _PinnedButtonState extends ConsumerState<_PinnedButton> {
   final OverlayPortalController _overlay = OverlayPortalController();
-  final List<StreamSubscription<Object?>> _subscriptions = [];
 
-  @override
-  void initState() {
-    super.initState();
-    unawaited(_listen());
-  }
-
-  /// The button changes when the extension changes it, and when the tab
-  /// showing changes, since what it shows can be set per tab.
-  Future<void> _listen() async {
-    final service = await ref.read(extensionServiceProvider.future);
-    if (!mounted) return;
-
-    void refresh([Object? _]) {
-      if (mounted) setState(() {});
-    }
-
-    _subscriptions.add(
-      service.actions.changes
-          .where((uuid) => uuid == widget.extension.uuid)
-          .listen(refresh),
-    );
-    // An extension can open its own popup, as a password manager does when it
-    // needs to be unlocked.
-    _subscriptions.add(
-      service.actions.popupRequests
-          .where((uuid) => uuid == widget.extension.uuid)
-          .listen((_) {
-            if (!mounted || !isToolbarOfKeyWindow(context, ref)) return;
-            final state = service.actions.stateFor(
-              widget.extension.uuid,
-              tabId: ref.read(browserBridgeProvider)?.activeTabId,
-            );
-            if (state.popup?.isNotEmpty ?? false) _overlay.show();
-          }),
-    );
-    final bridge = ref.read(browserBridgeProvider);
-    if (bridge != null) _subscriptions.add(bridge.tabEvents.listen(refresh));
-  }
-
-  @override
-  void dispose() {
-    for (final subscription in _subscriptions) {
-      unawaited(subscription.cancel());
-    }
-    super.dispose();
-  }
-
-  void _showMenu(ExtensionService service, Offset at) {
+  void _showMenu(Offset at) {
+    final viewId = activeViewId(ref);
+    final id = widget.action.extensionId;
+    final items = viewId == null
+        ? const <ExtensionMenuItemInfo>[]
+        : LadybirdExtensions.instance.buttonMenu(viewId, id);
     unawaited(
       showBirdMenu(context, at, [
+        for (final item in items)
+          if (item.type != 'separator')
+            BirdMenuItem(
+              item.title,
+              onSelected: item.enabled
+                  ? () => LadybirdExtensions.instance.clickMenuItem(
+                      viewId!,
+                      item.id,
+                    )
+                  : null,
+            ),
+        if (widget.action.hasOptionsPage && viewId != null)
+          BirdMenuItem(
+            'Manage extension',
+            onSelected: () =>
+                LadybirdExtensions.instance.openOptionsPage(viewId, id),
+          ),
         BirdMenuItem(
           'Unpin from toolbar',
-          onSelected: () => unawaited(
-            service.pins.setPinned(widget.extension.uuid, pinned: false),
-          ),
+          onSelected: () =>
+              LadybirdExtensions.instance.setPinned(id, pinned: false),
         ),
       ]),
     );
@@ -106,43 +82,38 @@ class _PinnedButtonState extends ConsumerState<_PinnedButton> {
 
   @override
   Widget build(BuildContext context) {
-    final service = ref.watch(extensionServiceProvider).value;
-    if (service == null) return const SizedBox.shrink();
+    // The popup of this extension shows from this button.
+    ref.listen(extensionPopupProvider, (previous, next) {
+      if (next == null) {
+        if (_overlay.isShowing) _overlay.hide();
+      } else if (previous?.viewId != next.viewId &&
+          next.extensionId == widget.action.extensionId &&
+          isToolbarOfKeyWindow(context, ref)) {
+        _overlay.show();
+      }
+    });
 
-    final extension = widget.extension;
-    final state = service.actions.stateFor(
-      extension.uuid,
-      tabId: ref.read(browserBridgeProvider)?.activeTabId,
-    );
-    final enabled = state.enabled ?? true;
+    final action = widget.action;
+    final state = action.stateFor(activeViewId(ref));
 
     return BirdPopover(
       controller: _overlay,
       align: BirdPopoverAlign.end,
-      popoverBuilder: (context) => ExtensionPopup(
-        url: '${extension.origin}/${state.popup}',
-        contentSizes: service.host.contentSizes,
-        onClose: _overlay.hide,
-      ),
+      popoverBuilder: (context) => ExtensionPopup(onClose: _overlay.hide),
       child: BirdToolbarButton(
-        tooltip: state.title ?? extension.name,
+        tooltip: state.title.isEmpty ? action.name : state.title,
         // A disabled extension still has its menu.
-        onSecondaryTapDown: (details) =>
-            _showMenu(service, details.globalPosition),
-        onPressed: enabled
+        onSecondaryTapDown: (details) => _showMenu(details.globalPosition),
+        onPressed: state.enabled
             ? () {
                 if (_overlay.isShowing) {
                   _overlay.hide();
-                } else if (pressExtensionAction(ref, service, extension)) {
-                  _overlay.show();
+                } else {
+                  pressExtensionAction(ref, action);
                 }
               }
             : null,
-        icon: ExtensionActionIcon(
-          service: service,
-          extension: extension,
-          state: state,
-        ),
+        icon: ExtensionActionIcon(state: state),
       ),
     );
   }

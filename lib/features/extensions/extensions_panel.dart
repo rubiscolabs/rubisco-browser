@@ -1,11 +1,9 @@
-import 'dart:io';
-
 import 'package:bird_core/bird_core.dart';
 import 'package:bird_extensions/bird_extensions.dart';
+import 'package:ladybird/ladybird.dart';
 import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:rubisco_browser/features/extensions/install_prompt_dialog.dart';
 
 /// The list of installed extensions, with where to add more.
 class ExtensionsPanel extends ConsumerStatefulWidget {
@@ -19,26 +17,17 @@ class ExtensionsPanel extends ConsumerStatefulWidget {
 
 class _ExtensionsPanelState extends ConsumerState<ExtensionsPanel> {
   final TextEditingController _amoController = TextEditingController();
-  final TextEditingController _folderController = TextEditingController();
+  final TextEditingController _fileController = TextEditingController();
 
   bool _busy = false;
   String? _message;
   bool _messageIsError = false;
 
-  // Desktop only: a folder path has no meaning on Android.
-  static final bool _canLoadUnpacked =
-      Platform.isMacOS || Platform.isLinux || Platform.isWindows;
-
   @override
   void dispose() {
     _amoController.dispose();
-    _folderController.dispose();
+    _fileController.dispose();
     super.dispose();
-  }
-
-  Future<bool> _confirm(InstallPrompt prompt) async {
-    if (!mounted) return false;
-    return showInstallPrompt(context, prompt);
   }
 
   /// Runs [action], showing what it reports instead of letting it throw.
@@ -51,17 +40,11 @@ class _ExtensionsPanelState extends ConsumerState<ExtensionsPanel> {
     String? message;
     var isError = false;
     try {
-      final service = await ref.read(extensionServiceProvider.future);
-      message = await action(service);
-    } on InstallCancelled {
-      message = null;
+      message = await action(ref.read(extensionServiceProvider));
     } on AmoInputException catch (error) {
       message = error.message;
       isError = true;
     } on AmoException catch (error) {
-      message = error.message;
-      isError = true;
-    } on InstallException catch (error) {
       message = error.message;
       isError = true;
     } on FetchException catch (error) {
@@ -85,29 +68,21 @@ class _ExtensionsPanelState extends ConsumerState<ExtensionsPanel> {
     if (input.isEmpty) return;
 
     await _run((service) async {
-      final result = await service.installFromAmo(input, onPrompt: _confirm);
+      final name = await service.installFromAmo(input);
       _amoController.clear();
-      return 'Added ${result.extension.name}';
+      // The engine asks what the user thinks of it, and says how it went.
+      return 'Got $name';
     });
   }
 
-  Future<void> _loadUnpacked() async {
-    final path = _folderController.text.trim();
+  Future<void> _installFromFile() async {
+    final path = _fileController.text.trim();
     if (path.isEmpty) return;
 
     await _run((service) async {
-      final result = await service.loadUnpacked(path, onPrompt: _confirm);
-      _folderController.clear();
-      return '${result.wasUpdate ? 'Reloaded' : 'Loaded'} ${result.extension.name}';
-    });
-  }
-
-  Future<void> _updateAll() async {
-    await _run((service) async {
-      final count = await service.updateAll(onPrompt: _confirm);
-      return count == 0
-          ? 'Everything is up to date'
-          : 'Updated $count extension${count == 1 ? '' : 's'}';
+      service.installFromFile(path);
+      _fileController.clear();
+      return null;
     });
   }
 
@@ -122,19 +97,7 @@ class _ExtensionsPanelState extends ConsumerState<ExtensionsPanel> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          BirdPanelHeader(
-            'Extensions',
-            actions: [
-              BirdToolbarButton(
-                glyph: BirdGlyph.update,
-                tooltip: 'Check for updates',
-                size: 28,
-                iconSize: 14,
-                onPressed: _busy ? null : _updateAll,
-              ),
-            ],
-            onClose: widget.onClose,
-          ),
+          BirdPanelHeader('Extensions', onClose: widget.onClose),
           Flexible(
             child: extensions.when(
               data: (list) => _InstalledList(extensions: list, busy: _busy),
@@ -165,16 +128,14 @@ class _ExtensionsPanelState extends ConsumerState<ExtensionsPanel> {
                   busy: _busy,
                   onSubmit: _installFromAmo,
                 ),
-                if (_canLoadUnpacked) ...[
-                  const SizedBox(height: 8),
-                  _InputRow(
-                    controller: _folderController,
-                    hint: 'Folder of an unpacked extension',
-                    action: 'Load',
-                    busy: _busy,
-                    onSubmit: _loadUnpacked,
-                  ),
-                ],
+                const SizedBox(height: 8),
+                _InputRow(
+                  controller: _fileController,
+                  hint: 'Path of an extension file (.xpi)',
+                  action: 'Install',
+                  busy: _busy,
+                  onSubmit: _installFromFile,
+                ),
                 if (_busy) ...[
                   const SizedBox(height: 10),
                   const BirdProgressBar(),
@@ -235,7 +196,7 @@ class _InputRow extends StatelessWidget {
 class _InstalledList extends ConsumerWidget {
   const _InstalledList({required this.extensions, required this.busy});
 
-  final List<InstalledExtension> extensions;
+  final List<InstalledExtensionInfo> extensions;
   final bool busy;
 
   @override
@@ -263,15 +224,9 @@ class _InstalledList extends ConsumerWidget {
                 semanticLabel: 'Enable ${extension.name}',
                 onChanged: busy
                     ? null
-                    : (enabled) async {
-                        final service = await ref.read(
-                          extensionServiceProvider.future,
-                        );
-                        await service.setEnabled(
-                          extension.id,
-                          enabled: enabled,
-                        );
-                      },
+                    : (enabled) => ref
+                          .read(extensionServiceProvider)
+                          .setEnabled(extension.id, enabled: enabled),
               ),
               const SizedBox(width: 6),
               BirdToolbarButton(
@@ -281,12 +236,9 @@ class _InstalledList extends ConsumerWidget {
                 iconSize: 14,
                 onPressed: busy
                     ? null
-                    : () async {
-                        final service = await ref.read(
-                          extensionServiceProvider.future,
-                        );
-                        await service.uninstall(extension.id);
-                      },
+                    : () => ref
+                          .read(extensionServiceProvider)
+                          .remove(extension.id),
               ),
             ],
           ),

@@ -1,11 +1,10 @@
 import 'package:bird_core/bird_core.dart';
-import 'package:bird_extensions/bird_extensions.dart';
+import 'package:ladybird/ladybird.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:rubisco_browser/features/extensions/extension_toolbar.dart';
 import 'package:rubisco_browser/features/mobile/extensions/mobile_extension_icon.dart';
 import 'package:rubisco_browser/features/mobile/extensions/mobile_extension_install.dart';
-import 'package:rubisco_browser/features/mobile/extensions/mobile_extension_popup.dart';
 import 'package:rubisco_browser/features/mobile/mobile_actions.dart';
 import 'package:rubisco_browser/features/mobile/settings/settings_widgets.dart';
 import 'package:rubisco_browser/features/mobile/theme/mobile_theme.dart';
@@ -33,62 +32,32 @@ class _MobileExtensionsPageState extends ConsumerState<MobileExtensionsPage> {
     super.dispose();
   }
 
-  /// Runs [action], showing how it went rather than letting it throw.
-  Future<void> _run(
-    Future<ExtensionOutcome?> Function(ExtensionService) action,
-  ) async {
-    if (_busy) return;
+  Future<void> _add() async {
+    final input = _input.text.trim();
+    if (input.isEmpty || _busy) return;
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _busy = true;
       _outcome = null;
     });
-    ExtensionOutcome? outcome;
-    try {
-      outcome = await action(await ref.read(extensionServiceProvider.future));
-    } on InstallCancelled {
-      outcome = null;
-    } on Object catch (error) {
-      outcome = (message: describeExtensionError(error), failed: true);
-    }
+    final outcome = await addExtension(
+      ref.read(extensionServiceProvider),
+      input,
+    );
     if (!mounted) return;
+    if (!outcome.failed) _input.clear();
     setState(() {
       _busy = false;
       _outcome = outcome;
     });
   }
 
-  Future<void> _add() async {
-    final input = _input.text.trim();
-    if (input.isEmpty) return;
-    FocusManager.instance.primaryFocus?.unfocus();
-    await _run((service) async {
-      final outcome = await addExtension(context, service, input);
-      if (outcome != null && !outcome.failed && mounted) _input.clear();
-      return outcome;
-    });
-  }
-
-  Future<void> _updateAll() => _run((service) async {
-    final count = await service.updateAll(
-      onPrompt: (prompt) async =>
-          mounted && await showMobileInstallPrompt(context, prompt),
-    );
-    return (
-      message: count == 0
-          ? 'Everything is up to date'
-          : 'Updated $count extension${count == 1 ? '' : 's'}',
-      failed: false,
-    );
-  });
-
-  Future<void> _showDetails(InstalledExtension extension) async {
-    final service = await ref.read(extensionServiceProvider.future);
-    final manifest = await service.host.manifestOf(extension);
-    if (!mounted) return;
-
-    final bridge = ref.read(browserBridgeProvider);
-    final hasButton = extension.enabled && manifest?.action != null;
-    final options = extension.enabled ? manifest?.options : null;
+  Future<void> _showDetails(InstalledExtensionInfo extension) async {
+    final service = ref.read(extensionServiceProvider);
+    final action = service.actions
+        .where((a) => a.extensionId == extension.id)
+        .firstOrNull;
+    final viewId = activeViewId(ref);
 
     final choice = await showMobileSheet<String>(
       context: context,
@@ -98,31 +67,26 @@ class _MobileExtensionsPageState extends ConsumerState<MobileExtensionsPage> {
         children: [
           ListTile(
             contentPadding: const EdgeInsets.symmetric(horizontal: 18),
-            leading: MobileExtensionIcon(
-              service: service,
-              extension: extension,
-              size: 32,
-            ),
+            leading: MobileExtensionIcon(state: action?.stateFor(viewId)),
             title: Text(extension.name),
             subtitle: Text('Version ${extension.version}'),
           ),
-          if (extension.description case final description?
-              when description.isNotEmpty && !description.startsWith('__MSG_'))
+          if (extension.loadError case final error?)
             Padding(
               padding: const EdgeInsets.fromLTRB(18, 0, 18, 8),
               child: Text(
-                description,
-                style: TextStyle(color: context.mobile.textSecondary),
+                error,
+                style: TextStyle(color: context.mobile.danger),
               ),
             ),
           const Divider(),
-          if (hasButton)
+          if (action != null && extension.enabled && viewId != null)
             MobileMenuRow(
               icon: Icons.open_in_browser_rounded,
               label: 'Open',
               onTap: () => Navigator.of(context).pop('open'),
             ),
-          if (options != null)
+          if (action != null && action.hasOptionsPage && viewId != null)
             MobileMenuRow(
               icon: Icons.tune_rounded,
               label: 'Extension settings',
@@ -140,23 +104,12 @@ class _MobileExtensionsPageState extends ConsumerState<MobileExtensionsPage> {
 
     switch (choice) {
       case 'open':
-        if (pressExtensionAction(ref, service, extension)) {
-          await showMobileExtensionPopup(
-            context,
-            service: service,
-            bridge: bridge,
-            extension: extension,
-          );
-        } else {
-          // It has no popup, so what it does is done to the page.
-          closeMobileOverlays(Navigator.of(context, rootNavigator: true));
-        }
+        // Its popup, if it has one, is shown when the engine opens it.
+        pressExtensionAction(ref, action!);
+        closeMobileOverlays(Navigator.of(context, rootNavigator: true));
       case 'options':
-        final page = options!.page;
-        openInNewTab(
-          context,
-          '${extension.origin}/${page.startsWith('/') ? page.substring(1) : page}',
-        );
+        LadybirdExtensions.instance.openOptionsPage(viewId!, extension.id);
+        closeMobileOverlays(Navigator.of(context, rootNavigator: true));
       case 'remove':
         final agreed = await confirmMobileAction(
           context: context,
@@ -165,10 +118,13 @@ class _MobileExtensionsPageState extends ConsumerState<MobileExtensionsPage> {
           confirm: 'Remove',
         );
         if (agreed) {
-          await _run((service) async {
-            await service.uninstall(extension.id);
-            return (message: 'Removed ${extension.name}', failed: false);
-          });
+          service.remove(extension.id);
+          setState(
+            () => _outcome = (
+              message: 'Removed ${extension.name}',
+              failed: false,
+            ),
+          );
         }
     }
   }
@@ -177,7 +133,6 @@ class _MobileExtensionsPageState extends ConsumerState<MobileExtensionsPage> {
   Widget build(BuildContext context) {
     final colors = context.mobile;
     final extensions = ref.watch(installedExtensionsProvider);
-    final service = ref.watch(extensionServiceProvider).value;
 
     return SettingsScreen(
       title: 'Extensions',
@@ -250,7 +205,7 @@ class _MobileExtensionsPageState extends ConsumerState<MobileExtensionsPage> {
               style: TextStyle(color: colors.danger),
             ),
           ),
-          data: (list) => list.isEmpty || service == null
+          data: (list) => list.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(8),
                   child: Text(
@@ -263,32 +218,18 @@ class _MobileExtensionsPageState extends ConsumerState<MobileExtensionsPage> {
                   children: [
                     for (final extension in list)
                       SettingsRow(
-                        key: ValueKey(extension.uuid),
-                        leading: MobileExtensionIcon(
-                          service: service,
-                          extension: extension,
-                        ),
+                        key: ValueKey(extension.id),
+                        leading: const MobileExtensionIcon(),
                         title: extension.name,
                         subtitle: extension.version,
                         onTap: () => _showDetails(extension),
                         trailing: Switch(
                           value: extension.enabled,
-                          onChanged: _busy
-                              ? null
-                              : (enabled) => _run((service) async {
-                                  await service.setEnabled(
-                                    extension.id,
-                                    enabled: enabled,
-                                  );
-                                  return null;
-                                }),
+                          onChanged: (enabled) => ref
+                              .read(extensionServiceProvider)
+                              .setEnabled(extension.id, enabled: enabled),
                         ),
                       ),
-                    SettingsRow(
-                      icon: Icons.update_rounded,
-                      title: 'Check for updates',
-                      onTap: _busy ? null : _updateAll,
-                    ),
                   ],
                 ),
         ),

@@ -12,7 +12,7 @@ import 'package:rubisco_browser/features/default_browser/external_links.dart';
 import 'package:rubisco_browser/features/passkeys/platform_passkeys.dart';
 import 'package:rubisco_browser/features/devtools/browser_devtools.dart';
 import 'package:rubisco_browser/features/downloads/downloads_bootstrap.dart';
-import 'package:rubisco_browser/features/extensions/app_browser_bridge.dart';
+import 'package:rubisco_browser/features/extensions/extension_window_reporter.dart';
 import 'package:rubisco_browser/features/router/controller.dart';
 import 'package:rubisco_browser/features/mobile/mobile_platform.dart';
 import 'package:rubisco_browser/features/mobile/theme/mobile_theme.dart';
@@ -59,12 +59,7 @@ void main() async {
 }
 
 ProviderContainer _createContainer(WindowSystem windows) => ProviderContainer(
-  overrides: [
-    windowSystemProvider.overrideWithValue(windows),
-    // Extensions run in the app's tabs and run their background pages
-    // in views of their own.
-    browserBridgeProvider.overrideWith((ref) => AppBrowserBridge(ref)),
-  ],
+  overrides: [windowSystemProvider.overrideWithValue(windows)],
 );
 
 void _runMultiWindow() {
@@ -98,6 +93,7 @@ void _runMultiWindow() {
   // Extensions run for the life of the app, whichever windows come and go. The
   // provider is only built once.
   container.read(extensionServiceProvider);
+  container.read(extensionWindowReporterProvider);
 
   // Links other apps open with this one, once it is the default browser.
   unawaited(ExternalLinks.instance.start(container));
@@ -123,6 +119,7 @@ void _runLinuxMultiWindow() {
   windows.onCloseRequested = shell.closeWindow;
   windows.start(container);
   container.read(extensionServiceProvider);
+  container.read(extensionWindowReporterProvider);
   container.read(devToolsProvider);
   unawaited(usePlatformPasskeys());
   unawaited(ExternalLinks.instance.start(container));
@@ -145,6 +142,7 @@ void _runWindowsMultiWindow() {
   windows.onCloseRequested = shell.closeWindow;
   windows.start(container);
   container.read(extensionServiceProvider);
+  container.read(extensionWindowReporterProvider);
   container.read(devToolsProvider);
   unawaited(usePlatformPasskeys());
   unawaited(ExternalLinks.instance.start(container));

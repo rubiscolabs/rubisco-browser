@@ -1,4 +1,5 @@
 import 'package:bird_core/bird_core.dart';
+import 'package:rubisco_browser/features/extensions/extension_window_reporter.dart';
 import 'package:bird_ui/bird_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -21,6 +22,7 @@ class _BrowserLoadingScreenState extends ConsumerState<BrowserLoadingScreen> {
     // The engine is up now that there is a tab, so extensions can start. They
     // run for the life of the app, not only while their panel is open.
     ref.read(extensionServiceProvider);
+    ref.read(extensionWindowReporterProvider);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.go("/browser/tab/$tabId");
