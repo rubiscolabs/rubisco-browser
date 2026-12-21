@@ -2402,8 +2402,9 @@ public:
                                    WebView::PermissionPromptCallback on_outcome) {
       ask_for_permission(m_view_id, request, move(on_outcome));
     };
-    on_cancel_permission_prompt = [this](WebView::PermissionPromptRequest const &request) {
-      withdraw_permission_prompt(m_view_id, request);
+    on_cancel_permission_prompts = [this](ReadonlySpan<WebView::PermissionPromptRequest> requests) {
+      for (auto const &request : requests)
+        withdraw_permission_prompt(m_view_id, request);
     };
     on_find_in_page = [this](size_t current, Optional<size_t> const &total) {
       if (g_find_in_page_callback)
